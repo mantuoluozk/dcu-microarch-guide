@@ -48,8 +48,8 @@ export default defineConfig({
 
     nav: [
       { text: '首页', link: '/' },
-      { text: '专题方案', link: '/00-plan/research-plan' },
       { text: '微架构原理', link: '/01-overview/software-stack' },
+      { text: 'BW100 基线', link: '/baselines/bw100-gfx936' },
       { text: 'Profiling 工具', link: '/profiling/01-toolchain-overview' },
       { text: '实战实验', link: '/labs/' },
       { text: '大模型优化', link: '/cases/llm-operators-playbook' }
@@ -131,7 +131,8 @@ export default defineConfig({
         text: '路线图',
         collapsed: false,
         items: [
-          { text: '后续实验路线图与更新日志', link: '/roadmap' }
+          { text: '后续实验路线图与更新日志', link: '/roadmap' },
+          { text: '微架构自动化分析（待补充）', link: '/05-modeling/auto-analysis' }
         ]
       }
     ],

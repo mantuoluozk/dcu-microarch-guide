@@ -64,33 +64,37 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 05_occupancy_and_ilp.hip -o 05_occupa
 
 两组都应输出 `pass`。每个 Block 有四个 wave，可以用第二列乘以 4 验算第三列。驻留上限来自 HIP API。预留更多 LDS 后，可供 CU 调度的 wave 上限下降，实测耗时上升。后面会看到，把更多独立工作放进一个 wave 也能改变耗时。
 
-::: details 进阶阅读 · 增加同一个 wave 内的独立工作
+::: details 进阶阅读 · 增加同一个 wave 内的独立工作与“为何 VGPR 降了反而变慢”
 
 ![BW100 独立加载链对照。4 wave/CU 的驻留上限下 8 条链最快，32 wave/CU 的驻留上限下 2 条链最快。](/data/bw100-20261118/figures/e04-occupancy-ilp.png)
 
 E04 用动态 LDS 改变驻留上限，每个线程始终读同一组 64 个节点。上限是 **4 wave/CU** 时，8 条链把耗时从约 0.4560 ms 降到 0.2278 ms；上限是 **32 wave/CU** 时，2 条链最快。链数增加也改变循环次数、地址发射顺序和 VGPR 用量。数据说明收益随配置变化，具体因素的贡献还需要独立对照。[E04 方法与 PMC](../labs/lab04-occupancy-ilp.md)
 
-寄存器用量的变化同样要看整条路径。E09 只把 `BK` 从 32 降到 16，报告的 VGPR 从 144 降到 112，LDS 仍为 8704 B，scratch 仍为 0，耗时却从 1.4120 ms 增至 1.4973 ms。[E09 GEMM 消融](../labs/lab07-triton-gemm-vs-rocblas.md)
+**为什么“VGPR 用得更少 / Occupancy 更高”不一定更快？** 因为压低寄存器往往意味着缩小矩阵分块（Tile），从而牺牲了片上数据复用、让 $K$ 维主循环翻倍。例如在 E09 中，只把 `BK` 从 32 降到 16，报告的 VGPR 从 144 降到 112（LDS 仍为 8704 B，scratch 仍为 0），耗时却从 `1.4120 ms` 升至 `1.4973 ms`。因此 Occupancy 只是延迟隐藏能力的上界参考，优化时必须兼顾数据复用与指令总数。[E09 GEMM 消融](../labs/lab07-triton-gemm-vs-rocblas.md)
 
 :::
 
-## 4. 进阶阅读 · 用 Roofline 估算性能上限 {#_6-5-roofline-模型与-bw100-对照}
+## 4. 用 Roofline 模型一眼定位瓶颈 {#_6-5-roofline-模型与-bw100-对照}
 
-::: details 查看 Roofline 计算
+在动手调优一个算子之前，最怕方向搞反（比如对一个卡在 HBM 带宽的算子拼命调计算指令）。**Roofline 模型**就是帮你先验定位瓶颈的“一把尺子”：
 
-把运算量记为 $F$，实际 HBM 读写字节数记为 $B_\mathrm{HBM}$。**计算强度** $I=F/B_\mathrm{HBM}$ 表示每搬一字节做多少运算。Roofline 用计算吞吐和带宽约束估算上限：
+把算子的总浮点运算量记为 $F$，实际 HBM 读写字节数记为 $B_\mathrm{HBM}$。**计算强度** $I = F / B_\mathrm{HBM}$ 表示“每从显存搬 1 字节数据，平均要做多少次浮点计算”。Roofline 用硬件计算天花板与带宽斜坡给出性能上限：
 
 $$
 P \le \min(P_\mathrm{compute},\ I \cdot BW_\mathrm{HBM})
 $$
 
-两条上限相交的位置为 $P_\mathrm{compute}/BW_\mathrm{HBM}$。靠近哪条线可以帮助提出瓶颈假设，再用资源、计数器和消融验证。
+两条上限相交的位置叫**拐点（Ridge Point）**，等于 $P_\mathrm{compute} / BW_\mathrm{HBM}$：
+- **落在拐点左侧（访存受限，Memory-bound）：** 性能紧贴带宽斜坡，优化核心是**算子融合（减少 HBM 往返）、合并访存与向量化**。
+- **落在拐点右侧（算力受限，Compute-bound）：** 性能受计算单元与指令流水制约，优化核心是**提高 MMAC 利用率、消除 LDS 冲突、压低寄存器 Spill 与优化分块复用**。
 
-BW100 上，E07 的 MMAC 指令微基准为 333.49 TFLOPS，E01 的向量拷贝有效带宽为 1.367 TB/s，两者相除约为 **244 FLOPs/B**。E01 采用逻辑读写字节，因此这个数字是经验参考。严格的 HBM Roofline 需要实测的 HBM 流量。
+![BW100 / gfx936 经验 Roofline 对照（逻辑字节口径）。MMAC FP16 经验上限 333.5 TFLOPS，VALU FP32 上限 20.2 TFLOPS，逻辑拷贝带宽 1.367 TB/s，拐点约 244 FLOPs/B。](/data/bw100-20261118/figures/bw100-roofline.png)
 
-E09 的 `4096³` GEMM 若按 A、B 各读一次与 C 写一次计算，约为 1365 FLOPs/逻辑字节。若要在严格的 HBM Roofline 上定位，还要测实际流量。[BW100 实测档案](../baselines/bw100-gfx936.md)
-
-:::
+- **BW100 经验拐点：** 以 E07 的 MMAC FP16 微基准（`333.49 TFLOPS`）除以 E01 的 `float4` 有效拷贝带宽（`1.367 TB/s`），拐点约为 **`244 FLOPs/B`**（VALU FP32 `20.21 TFLOPS` 对应拐点约 `15 FLOPs/B`）。
+- **典型算子落点（逻辑字节口径）：**
+  - **E08 融合 RMSNorm**（约 `1.25 FLOPs/B`）：位于极左侧，融合后实测贴近带宽斜坡，证明优化已接近访存物理极限；
+  - **E09 `4096³` FP16 GEMM**（按 A/B 读一次、C 写一次算约 `1365 FLOPs/逻辑字节`）：深处算力受限区，`rocBLAS` 达到 `257.08 TFLOPS`，而 `Triton` 基准（`97.33 TFLOPS`）距离顶棚还有明显空间，提示应向指令调度、LDS 与分块内部深挖。
+- **口径说明：** E01 与上图均采用逻辑读写字节，因此属于**经验 Roofline 参考**；要做严格的 HBM 物理流量 Roofline，还需叠加实测的 HBM 读写计数器。[BW100 实测档案](../baselines/bw100-gfx936.md)
 
 ## 5. 思考题
 

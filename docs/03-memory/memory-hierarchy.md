@@ -22,6 +22,14 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 这里的“全局内存”描述程序用什么地址访问数组。一次全局加载能否由缓存直接响应，要看当时的访问情况。LDS 则有程序明确指定的读写位置，同一个 CU 上的不同 Block 各用自己的 LDS 分配区。
 
+::: info 单位约定
+
+本站容量一律采用二进制单位（`1 KiB = 1024 B`，`1 MiB = 1024 KiB`）；带宽与算力遵循行业习惯采用十进制单位（`1 GB/s = 10⁹ B/s`，`1 TFLOPS = 10¹² FLOPs/s`）。
+
+:::
+
+<MicroarchDiagram kind="pyramid" />
+
 <MicroarchDiagram kind="memory" />
 
 ## 2. 从全局地址到加法 {#跟一条加载指令}
@@ -58,7 +66,7 @@ global_store_dword v[0:1], v2, off
 | L1 指令缓存 | 32 KiB | 64 |
 | L2 数据缓存 | 8 MiB | 1 |
 
-指令缓存服务取指，数据缓存服务数据读取。L1 表中的容量对应单条拓扑记录。两类数据缓存分别服务哪些加载，可结合下方实验理解。驱动在这里将两类都标为数据缓存，E06 的结果与向量路径可利用 32 KiB、标量路径可利用 16 KiB 的解释相符。工作集的转折也会随地址间距变化，缓存的共享范围和替换行为需要更细的对照。[KFD 拓扑实现](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/69050f8d6d075dc01af7a5f2f550a8067510366f/drivers/gpu/drm/amd/amdkfd/kfd_topology.c#1618) · [E06 完整结果](../labs/lab08-memory-latency-ladder.md)
+指令缓存服务取指，数据缓存服务数据读取。L1 表中的容量对应单条拓扑记录。驱动在这里将两类 L1 都标为数据缓存，结合 E06 实测与常见的 GCN/CDNA 架构设计，这两类一级数据缓存正好分别对应：**16 KiB 标量 L1（sL1 / sCache，服务 `s_load_dword` 等标量访存）** 与 **32 KiB 向量 L1（vL1 / TCP，服务 `global_load_dword` 等向量访存）**。工作集的转折也会随地址间距变化，缓存的共享范围和替换行为仍以对应架构手册和专项对照为准。[KFD 拓扑实现](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/69050f8d6d075dc01af7a5f2f550a8067510366f/drivers/gpu/drm/amd/amdkfd/kfd_topology.c#1618) · [E06 完整结果](../labs/lab08-memory-latency-ladder.md)
 
 BW100 的 HIP 设备属性另有一个 **每 Block 最多 64 KiB LDS** 的报告值。LDS 是第 1 节里给线程交换数据的共享空间，这个上限和上表的缓存容量是两项不同的设备属性。[HIP 设备属性探测源码](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/01_device_info_and_isa.hip)
 
@@ -83,9 +91,16 @@ grep -h -E '^(level|size|type) ' /sys/class/kfd/kfd/topology/nodes/"$node"/cache
 
 | 谁在等 | 等什么 | 在本节的例子 |
 |---|---|---|
-| 一个 wave | 自己已经发出的相关操作完成 | `s_waitcnt vmcnt(0)` 之后，向量加法才使用加载结果 |
+| 一个 wave | 自己已经发出的异步访存完成 | `s_waitcnt vmcnt(0)` 等全局访存（VMEM）；`s_waitcnt lgkmcnt(0)` 等 LDS 与标量访存（SMEM） |
 | 同一个 Block 的线程 | 其他线程到达共同的同步点，以便安全读取这轮写入的数据 | 写 LDS 后执行 `__syncthreads()`，再读另一 wave 写的数据 |
 | CPU 上的 Host | 已提交的设备工作完成 | 1.1 中，`hipDeviceSynchronize()` 返回后，Host 复制 C 回来校验 |
+
+::: tip 两条写算子最常遇到的底层机制：`s_waitcnt` 流水重叠 与 L1 一致性边界
+
+1. **双缓冲软件流水线的本质就是推迟 `s_waitcnt`：** GPU 的全局加载和 LDS 读取都是**异步发射**的。高性能 GEMM / Attention 会趁第 $k$ 轮矩阵计算正在执行时，提前发射第 $k+1$ 轮的 `global_load`，等算完再执行 `s_waitcnt vmcnt(0)`，把几百周期的显存延迟“藏”在计算背后。
+2. **不同 CU 的 L1 通常不自动保持一致性：** `__syncthreads()` 只保证同一 Block 内线程可见。如果两个不同 Block（可能跑在不同 CU 上）需要通过全局内存交换信号量或累加结果，不能依赖各自私有的向量 L1，而必须经由**全卡共享的 L2 Cache**（例如使用全局原子操作或绕过 L1 的缓存策略）。
+
+:::
 
 同一 wave 内交换值还可以用 Shuffle，例如 `__shfl_down`。需要把 Block 内所有 wave 的结果汇总时，可以先各 wave 自己规约，再通过 LDS 和 Block 屏障合并。[E05 Wave Shuffle 实验](../labs/lab05-wave-shuffle-reduction.md)
 
@@ -113,15 +128,15 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 07_memory_latency_ladder.hip -o 07_me
 
 没有卡时也可以读上表。先比较**同一行**的两个数，再把变慢前的工作集大小和驱动报告对照。稳定的延迟上升提示原来能更快取得的数据现在更难复用。每跳也包含循环和地址计算开销，读数会随设备配置变化。这个实验问的是等一次读取要多久。若要看许多线程一起工作时每秒能搬多少字节，可以做 E01 的带宽实验。[E06 完整扫点和源码](../labs/lab08-memory-latency-ladder.md) · [E01 带宽实验](../labs/lab01-memory-coalescing.md)
 
-::: details 进阶阅读 · 合并访存、向量化和 LDS bank
+## 6. 写高性能 Kernel 绕不开的三大访存优化
 
-- **合并访存**看同一个 wave 的相邻 lane 是否访问相邻地址。Lane 0–3 分别读 `a[0..3]`，通常比各自读间隔很远的位置更容易用少量内存事务完成。
-- **向量化访存**看单个 lane 的一条指令能搬多少字节。满足对齐等条件且编译为宽指令时，`float4` 可以一次搬 16 字节。[E01 两组对照](../labs/lab01-memory-coalescing.md)
-- **LDS bank 冲突**看访问是否集中在同一个 bank 的不同地址。用 E02 的简化模型，每个对齐的 4 字节元素按 `元素索引 % 32` 分配 bank。索引 0、32、64 落在同一个 bank，把行跨度改为 33 后，索引 0、33、66 则落在不同 bank。访问同一个地址时，硬件可能广播。具体服务方式还取决于访问指令。[E02 LDS 实测](../labs/lab02-lds-bank-conflict.md)
+读懂上面的存储层级后，实际写算子最先碰到的性能差距几乎都来自这三点：
 
-:::
+1. **合并访存（Memory Coalescing）：** 看同一个 wave 的 64 个相邻 lane 是否访问相邻地址。Lane 0–3 读 `a[0..3]`，硬件可以把它们合并成极少数连续 Cache Line 事务；一旦跨步访问，带宽会断崖式暴跌（E01 中 `stride 1 → 32` 从 `530.35 GB/s` 跌至 `33.62 GB/s`）。
+2. **向量化访存（`float4` / 128-bit）：** 看单个 lane 的一条指令能搬多少字节。满足对齐条件且编译为 `global_load_dwordx4` 时，搬运同样数据只需 `1/4` 的访存指令，E01 实测从 `1094.63` 提速到 **`1367.01 GB/s`**。[E01 两组对照](../labs/lab01-memory-coalescing.md)
+3. **消除 LDS Bank Conflict：** LDS 通常按 32 个 4 字节宽度的 Bank 交叉编址（`Bank = (字节地址 / 4) % 32`）。若 32 个线程同时读同一 Bank 的不同地址（例如按列读 `float tile[32][32]`），访问会被迫串行，E02 实测慢约 **3.97 倍**。工业界常用 **Padding（`[32][33]`）** 或零额外空间开销的 **XOR Swizzle（`tile[row][col ^ row]`）** 将冲突计数彻底清零（多 lane 读同一地址时硬件可广播，不构成冲突）。[E02 LDS 实测](../labs/lab02-lds-bank-conflict.md)
 
-## 6. 思考题
+## 7. 思考题
 
 Wave A 写 LDS，Wave B 读这批数据。如果只让 Wave A 等待自己的写操作完成，Wave B 什么时候才可以安全读？
 

@@ -23,7 +23,7 @@ Block 分到 CU 后，CU 会安排其中的 wave 执行。先拆开看这个计�
 - **设备分派 Block。** 设备决定给哪个 CU 分配一个 Block。
 - **CU 调度 wave。** 已驻留的 Wave A 等数据时，若 Wave B 就绪且相应执行资源可用，调度器可让 Wave B 发射指令。Wave A 的执行状态仍然保留。
 
-这是功能分工。一个线程的逻辑 lane 编号用于表示它在 wave 里的位置，物理 ALU 会被硬件反复用于不同指令和线程组。具体资源组织随架构而变。[HIP 硬件实现](https://rocm.docs.amd.com/projects/HIP/en/docs-6.3.3/understand/hardware_implementation.html)
+这是功能分工。一个线程的逻辑 lane 编号用于表示它在 wave 里的位置，物理 ALU 会被硬件反复用于不同指令和线程组。在常见的 GCN / CDNA 类架构中，一个 CU 内部通常包含**多组独立的 SIMD 向量执行单元（例如 4 组 SIMD）**：同一 Block 拆出的多个 wave 通常按轮询方式分配到不同 SIMD，并在整个生命周期内**绑定在所分配的 SIMD 上执行**，其向量寄存器也从该 SIMD 对应的物理寄存器池划拨。这也是为什么如果单个 Block 只启动 64 个线程（仅 1 个 wave），往往难以独自喂满整个 CU 的多组向量执行资源。具体物理组织随芯片代际而变。[HIP 硬件实现](https://rocm.docs.amd.com/projects/HIP/en/docs-6.3.3/understand/hardware_implementation.html)
 
 ## 2. 先看寄存器，再看执行路径 {#cu-内各路径做什么}
 
@@ -74,7 +74,11 @@ Block 分到 CU 后，CU 会安排其中的 wave 执行。先拆开看这个计�
 | **VCC**（Vector Condition Code） | 可保存向量比较等操作的逐 lane 结果。 |
 | **SCC**（Scalar Condition Code） | 保存某些标量指令产生的条件状态，可用于标量控制流。 |
 
-向量加法在 BW100 上实际生成了向量比较和 `s_and_saveexec_b64`。它保存旧 EXEC，再用比较结果更新参与的 lane。含 `else` 的控制流可能分别用两组掩码执行两侧，再在汇合处恢复原掩码。全 wave 一致的条件有机会用标量分支，短分支也可能被编译成诸如 `v_cndmask_b32` 的谓词选择指令，性能要结合实际汇编判断。[向量加法编译命令](../01-overview/software-stack.md#动手运行) · [E03 分支实验](../labs/lab03-branch-divergence.md) · [LLVM AMDGPU 寄存器参考](https://llvm.org/docs/AMDGPUUsage.html)
+向量加法在 BW100 上实际生成了向量比较和 `s_and_saveexec_b64`。它保存旧 EXEC，再用比较结果更新参与的 lane。如果代码里同时有 `if` 和 `else` 两条较重的分支，同一个 wave 无法同时跳往两个地址，硬件只能**先把 `else` 的 lane 屏蔽掉跑完 `if`，再翻转 `EXEC` 屏蔽 `if` 的 lane 跑 `else`**，最后在汇合点恢复原始 `EXEC`：
+
+<MicroarchDiagram kind="divergence" />
+
+如果分支条件对整个 wave 的 64 个 lane 都相同（**Wave-uniform**），编译器就有机会生成走 `SCC` 的标量跳转（如 `s_cbranch_scc0/1`），直接跳过未命中的分支块，避免双倍开销；而分支体很短时，编译器也可能直接用 `v_cndmask_b32` 做谓词化选择（两路都算再选值）。实际走了哪一种路径，要结合导出汇编判断。[向量加法编译命令](../01-overview/software-stack.md#动手运行) · [E03 分支实验](../labs/lab03-branch-divergence.md) · [LLVM AMDGPU 寄存器参考](https://llvm.org/docs/AMDGPUUsage.html)
 
 ## 5. 动手实战 · 找出尾部线程的执行掩码
 

@@ -1,42 +1,52 @@
-# 海光 DCU 微架构与算子优化指南
+---
+layout: home
 
-欢迎来到 **DCU Microarchitecture & Kernel Optimization Guide**！  
-本站服务于**“面向下一代海光 DCU 的微架构研究与大模型推理优化”**研究专题，采用**“先微架构原理 → 再 Profiling 工具链 → 再底层/高级算子实战 → 最后大模型推理优化”**的四段式体系编写。
+hero:
+  name: 海光 DCU 微架构指南
+  text: 从底层执行机制到实机算子调优
+  tagline: 以真实 BW100（gfx936）实测、AMDGCN ISA 与 hipprof 硬件计数器为锚点，系统拆解 GPU 微架构原理、Profiling 工具链与大模型推理优化。
+  actions:
+    - theme: brand
+      text: 从 1.1 开始读原理
+      link: /01-overview/software-stack
+    - theme: alt
+      text: 浏览 E01–E10 实战实验
+      link: /labs/
+    - theme: alt
+      text: 查看 BW100 实测基线
+      link: /baselines/bw100-gfx936
 
+features:
+  - title: 第一部分 · 微架构原理
+    details: 用同一个 1000 元素向量加法串起 Grid/Block/Wave64/CU、EXEC 分支掩码、存储层级、Occupancy 与 Roofline，再拆透 MMAC 64-Lane 矩阵布局。
+    link: /01-overview/software-stack
+    linkText: 进入原理篇
+  - title: 第二部分 · Profiling 工具链
+    details: 梳理 torch.profiler、hipprof 硬件 PMC 采集、自研 CSV 聚合解析器与设备端 ISA 汇编检查点，建立从耗时到根因的定位闭环。
+    link: /profiling/01-toolchain-overview
+    linkText: 查看工具链
+  - title: 第三部分 · BW100 实战实验
+    details: 覆盖合并访存、LDS Bank Conflict、分支发散、Occupancy/ILP、延迟阶梯、HCU Builtin MMAC、Triton 融合算子与 GEMM 消融，附完整可复跑源码与原始数据。
+    link: /labs/
+    linkText: 打开实验索引
+  - title: 第四部分 · 大模型推理优化
+    details: 面向 vLLM / SGLang 推理场景的 GEMM、MoE、Attention 与 KV Cache 优化路线，以及 LSTM Persistent MMAC 案例拆解与通用优化检查清单。
+    link: /cases/llm-operators-playbook
+    linkText: 查看案例与方法论
 ---
 
-## 研究入口
+## BW100 / gfx936 核心实测锚点
 
-- [读原理](01-overview/software-stack.md)　理解执行、存储和调度。
-- [跑实验](labs/index.md)　按问题查找实验与复现命令。
-- [查 BW100 实测基线](baselines/bw100-gfx936.md)　下载环境、逐轮计时、PMC 与 ISA。
+| 观测维度 | BW100 实测锚点 | 口径与来源 |
+|---|---|---|
+| **硬件规模** | `64 CU` · `Wave64` · 每 CU 最多 `40` wave | HIP 运行时属性 · [基线档案](baselines/bw100-gfx936.md) |
+| **一级/二级缓存** | 标量 L1 `16 KiB` · 向量 L1 `32 KiB` · L2 `8 MiB` · LDS `64 KiB/Block` | KFD 拓扑 + [E06 延迟阶梯](labs/lab08-memory-latency-ladder.md) |
+| **有效拷贝带宽** | `1367.01 GB/s`（`float4`），跨步 `stride=32` 跌至 `33.62 GB/s` | 256 MiB 逻辑读写 · [E01 合并访存](labs/lab01-memory-coalescing.md) |
+| **MMAC 指令吞吐** | `333.49 TFLOPS`（FP16→FP32，`16×16×16`），VALU FP32 `20.21 TFLOPS` | 寄存器常驻 8 路独立链 · [E07 MMAC](labs/lab09-mmac-builtin-and-valu.md) |
+| **端到端 GEMM** | `rocBLAS 257.08 TFLOPS` vs `Triton 基准 97.33 TFLOPS`（`4096³` FP16） | 无 profiler 独立计时 · [E09 GEMM](labs/lab07-triton-gemm-vs-rocblas.md) |
 
-## 研究内容
+## 推荐阅读顺序
 
-### [专题实施方案](00-plan/research-plan.md)
-- 项目定位、双主线技术路线、四大研究方向与 2027 年核心交付目标。
-
-### 第一部分：DCU 微架构原理
-
-前四节用同一个 1000 元素的向量加法串起执行模型、计算路径、存储和调度。第五节用独立例子讲 MMAC，最后用三张白板图复盘。每节有一道思考题。
-
-1. [1.1 从 Kernel 启动到 CU](01-overview/software-stack.md) — 跑通第一个向量加法，验算启动了多少线程。
-2. [1.2 CU、Wavefront 与计算路径](02-compute/cu-and-simt.md) — 从向量加法汇编里找出哪些线程参与执行。
-3. [1.3 数据路径、缓存与同步](03-memory/memory-hierarchy.md) — 跟踪数组元素的位置，查缓存容量并测加载延迟。
-4. [1.4 调度、Occupancy 与延迟隐藏](04-scheduling/occupancy-and-roofline.md) — 只改 LDS 预留量，观察能同时驻留多少 wave。
-5. [1.5 MMAC 矩阵乘加](02-compute/mmac.md) — 手算小矩阵，在设备汇编里找到矩阵乘加指令。
-6. [1.6 三分钟白板复述](01-overview/whiteboard-review.md) — 改一次 Block 大小，用运行结果验证自己的预测。
-
-### 第二部分：Profiling 与性能分析工具链
-1. [2.1 工具链全景与软件栈探测](profiling/01-toolchain-overview.md) — `torch.profiler`、`hipprof`、ISA 导出与容器软件栈/硬件规格探测。
-2. [2.2 硬件 PMC 采集与自研解析工具](profiling/02-hipprof-and-parser.md) — `hipprof --pmc` 指标速查与自研 `parse_hipprof_pmc.py` 解析工具。
-3. [2.3 ISA 反汇编分析与仿真（DCUSIM 待补充）](profiling/03-isa-and-sim.md) — `.s` 汇编 5 大检查点与 DCUSIM 预留章节。
-
-### 第三部分：底层微基准与算子实战
-
-从 [实验索引](labs/index.md) 查看 E01–E10 的研究问题、复测状态和入口。首次运行先看 [环境准备](labs/lab-setup.md)。
-
-### 第四部分：大模型推理优化
-
-- [算子优化案例与检查清单](cases/llm-operators-playbook.md) — GEMM、融合 RMSNorm 与 LSTM Persistent 的分析入口。
-- [研究路线图](roadmap.md) — 记录 BW100 复测进度以及下一步推理 shape 和跨代对照。
+- **第一次接触 GPU / DCU 微架构：** 按顺序通读 [1.1](01-overview/software-stack.md) → [1.6 白板复述](01-overview/whiteboard-review.md)，跟着每节的动手命令跑一遍 `tutorial_add` 和 `tutorial_mmac_tile`。
+- **已有算子开发经验、想直接查数据或排障：** 先看 [BW100 基线档案](baselines/bw100-gfx936.md) 与 [Profiling 工具链](profiling/01-toolchain-overview.md)，再按问题到 [实验索引](labs/index.md) 对照 PMC 与 ISA 证据。
+- **关注专题目标与跨代规划：** 参见 [专题实施方案](00-plan/research-plan.md) 与 [研究路线图](roadmap.md)。

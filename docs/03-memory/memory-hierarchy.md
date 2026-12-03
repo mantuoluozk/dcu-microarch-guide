@@ -97,10 +97,12 @@ grep -h -E '^(level|size|type) ' /sys/class/kfd/kfd/topology/nodes/"$node"/cache
 
 ::: tip 两条写算子最常遇到的底层机制：`s_waitcnt` 流水重叠 与 L1 一致性边界
 
-1. **双缓冲软件流水线的本质就是推迟 `s_waitcnt`：** GPU 的全局加载和 LDS 读取都是**异步发射**的。高性能 GEMM / Attention 会趁第 $k$ 轮矩阵计算正在执行时，提前发射第 $k+1$ 轮的 `global_load`，等算完再执行 `s_waitcnt vmcnt(0)`，把几百周期的显存延迟“藏”在计算背后。
+1. **双缓冲软件流水线的本质就是推迟 `s_waitcnt`：** GPU 的全局加载和 LDS 读取都是**异步发射**的。高性能 GEMM / Attention 会趁第 $k$ 轮矩阵计算正在执行时，提前发射第 $k+1$ 轮的 `global_load`，等算完再执行 `s_waitcnt vmcnt(1)`（允许最新 1 笔加载继续在途飞行），把几百周期的显存延迟“藏”在计算背后。
 2. **不同 CU 的 L1 通常不自动保持一致性：** `__syncthreads()` 只保证同一 Block 内线程可见。如果两个不同 Block（可能跑在不同 CU 上）需要通过全局内存交换信号量或累加结果，不能依赖各自私有的向量 L1，而必须经由**全卡共享的 L2 Cache**（例如使用全局原子操作或绕过 L1 的缓存策略）。
 
 :::
+
+<MicroarchDiagram kind="pipeline" />
 
 同一 wave 内交换值还可以用 Shuffle，例如 `__shfl_down`。需要把 Block 内所有 wave 的结果汇总时，可以先各 wave 自己规约，再通过 LDS 和 Block 屏障合并。[E05 Wave Shuffle 实验](../labs/lab05-wave-shuffle-reduction.md)
 
@@ -135,6 +137,8 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 07_memory_latency_ladder.hip -o 07_me
 1. **合并访存（Memory Coalescing）：** 看同一个 wave 的 64 个相邻 lane 是否访问相邻地址。Lane 0–3 读 `a[0..3]`，硬件可以把它们合并成极少数连续 Cache Line 事务；一旦跨步访问，带宽会断崖式暴跌（E01 中 `stride 1 → 32` 从 `530.35 GB/s` 跌至 `33.62 GB/s`）。
 2. **向量化访存（`float4` / 128-bit）：** 看单个 lane 的一条指令能搬多少字节。满足对齐条件且编译为 `global_load_dwordx4` 时，搬运同样数据只需 `1/4` 的访存指令，E01 实测从 `1094.63` 提速到 **`1367.01 GB/s`**。[E01 两组对照](../labs/lab01-memory-coalescing.md)
 3. **消除 LDS Bank Conflict：** LDS 通常按 32 个 4 字节宽度的 Bank 交叉编址（`Bank = (字节地址 / 4) % 32`）。若 32 个线程同时读同一 Bank 的不同地址（例如按列读 `float tile[32][32]`），访问会被迫串行，E02 实测慢约 **3.97 倍**。工业界常用 **Padding（`[32][33]`）** 或零额外空间开销的 **XOR Swizzle（`tile[row][col ^ row]`）** 将冲突计数彻底清零（多 lane 读同一地址时硬件可广播，不构成冲突）。[E02 LDS 实测](../labs/lab02-lds-bank-conflict.md)
+
+<MicroarchDiagram kind="swizzle" />
 
 ## 7. 思考题
 

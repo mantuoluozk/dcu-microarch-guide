@@ -1,6 +1,16 @@
 <script setup lang="ts">
 defineProps<{
-  kind: 'mapping' | 'lanes' | 'divergence' | 'compute' | 'memory' | 'pyramid' | 'latency' | 'mmac'
+  kind:
+    | 'mapping'
+    | 'lanes'
+    | 'divergence'
+    | 'compute'
+    | 'memory'
+    | 'pyramid'
+    | 'swizzle'
+    | 'pipeline'
+    | 'latency'
+    | 'mmac'
 }>()
 </script>
 
@@ -130,6 +140,84 @@ defineProps<{
       </div>
     </div>
     <figcaption>数据来自 BW100（gfx936）KFD 拓扑与 E01 / E06 实测基线，tick 含依赖链循环开销。</figcaption>
+  </figure>
+
+  <figure v-else-if="kind === 'swizzle'" class="microarch-figure">
+    <div class="swizzle-wrap">
+      <section class="panel">
+        <strong>普通布局：按列读 <code>tile[r][0]</code>（4 路冲突）</strong>
+        <p>4×4 简化模型（4 个 Bank），列 0 全部落在 <strong>Bank 0</strong>。</p>
+        <div class="bank-grid">
+          <div v-for="r in 4" :key="'n'+r" class="bank-row">
+            <span v-for="c in 4" :key="'nc'+c" :class="['bcell', 'g' + ((c - 1) % 4), { hit: c === 1 }]">
+              <small>[{{ r - 1 }},{{ c - 1 }}]</small><b>B{{ (c - 1) % 4 }}</b>
+            </span>
+          </div>
+        </div>
+        <p class="sw-note bad">红框 4 个线程全撞 Bank 0 → 串行 4 拍</p>
+      </section>
+      <section class="panel">
+        <strong>XOR Swizzle：按 <code>tile[r][c ^ r]</code> 存入（0 冲突）</strong>
+        <p>原逻辑第 0 列存入物理位置 <code>[r][0 ^ r]</code>，分散到 4 个 Bank。</p>
+        <div class="bank-grid">
+          <div v-for="r in 4" :key="'s'+r" class="bank-row">
+            <span v-for="c in 4" :key="'sc'+c" :class="['bcell', 'g' + ((c - 1) % 4), { ok: (c - 1) === (r - 1) }]">
+              <small>[{{ r - 1 }},{{ (c - 1) ^ (r - 1) }}]</small><b>B{{ (c - 1) % 4 }}</b>
+            </span>
+          </div>
+        </div>
+        <p class="sw-note good">绿框 4 个线程分落 B0/B1/B2/B3 → 1 拍并行，0 额外空间</p>
+      </section>
+    </div>
+    <figcaption>以 4 Bank 演示原理；BW100 实际为 32 个 4 字节 Bank，同理用 <code>col ^ row</code> 打散 32 路列冲突。</figcaption>
+  </figure>
+
+  <figure v-else-if="kind === 'pipeline'" class="microarch-figure">
+    <div class="panel">
+      <strong>单缓冲串行 vs 双缓冲软件流水线（推迟 <code>s_waitcnt</code> 隐藏访存延迟）</strong>
+      <div class="pipe-section">
+        <div class="pipe-heading">无流水（单缓冲）：每次必须 <code>vmcnt(0)</code> 等数据回来才能算</div>
+        <div class="pipe-track">
+          <span class="p-lane">VMEM 通道</span>
+          <div class="p-bar">
+            <span class="pb load" style="grid-column: 1 / 4">Load T0</span>
+            <span class="pb idle" style="grid-column: 4 / 6">空闲</span>
+            <span class="pb load" style="grid-column: 6 / 9">Load T1</span>
+            <span class="pb idle" style="grid-column: 9 / 11">空闲</span>
+          </div>
+        </div>
+        <div class="pipe-track">
+          <span class="p-lane">MMAC 通道</span>
+          <div class="p-bar">
+            <span class="pb wait" style="grid-column: 1 / 4">wait vmcnt(0)</span>
+            <span class="pb calc" style="grid-column: 4 / 6">算 T0</span>
+            <span class="pb wait" style="grid-column: 6 / 9">wait vmcnt(0)</span>
+            <span class="pb calc" style="grid-column: 9 / 11">算 T1</span>
+          </div>
+        </div>
+      </div>
+      <div class="pipe-section">
+        <div class="pipe-heading">双缓冲流水：算 T0 时提前预取 T1，用 <code>vmcnt(1)</code> 允许 1 笔访存在途飞行</div>
+        <div class="pipe-track">
+          <span class="p-lane">VMEM 通道</span>
+          <div class="p-bar">
+            <span class="pb load" style="grid-column: 1 / 4">预取 T0</span>
+            <span class="pb load" style="grid-column: 4 / 7">预取 T1</span>
+            <span class="pb load" style="grid-column: 7 / 10">预取 T2</span>
+          </div>
+        </div>
+        <div class="pipe-track">
+          <span class="p-lane">MMAC 通道</span>
+          <div class="p-bar">
+            <span class="pb wait" style="grid-column: 1 / 4">首次等待</span>
+            <span class="pb calc" style="grid-column: 4 / 7">算 T0（与 T1 重叠）</span>
+            <span class="pb calc" style="grid-column: 7 / 10">算 T1（与 T2 重叠）</span>
+            <span class="pb calc" style="grid-column: 10 / 12">算 T2</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <figcaption>软件流水线示意（不代表真实周期比例）。代价是双缓冲占用约 2 倍暂存寄存器或 LDS，需与 Occupancy 权衡。</figcaption>
   </figure>
 
   <figure v-else-if="kind === 'mmac'" class="microarch-figure">
@@ -406,6 +494,83 @@ figcaption {
 .g1 { background: rgba(15, 118, 110, 0.13); border-color: #0f766e !important; color: #0f766e; }
 .g2 { background: rgba(217, 119, 6, 0.14); border-color: #d97706 !important; color: #b45309; }
 .g3 { background: rgba(147, 51, 234, 0.13); border-color: #9333ea !important; color: #7e22ce; }
+
+/* Dark mode high-contrast adaptation */
+:global(.dark) .cell-else { background: rgba(20, 184, 166, 0.18); border-color: #2dd4bf; color: #5eead4; }
+:global(.dark) .g0 { background: rgba(59, 130, 246, 0.22); border-color: #60a5fa !important; color: #93c5fd; }
+:global(.dark) .g1 { background: rgba(20, 184, 166, 0.2); border-color: #2dd4bf !important; color: #5eead4; }
+:global(.dark) .g2 { background: rgba(245, 158, 11, 0.22); border-color: #fbbf24 !important; color: #fcd34d; }
+:global(.dark) .g3 { background: rgba(168, 85, 247, 0.22); border-color: #c084fc !important; color: #d8b4fe; }
+
+/* Swizzle 4x4 bank grid */
+.swizzle-wrap {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem;
+}
+.bank-grid {
+  display: grid;
+  gap: 4px;
+  margin: .5rem 0;
+}
+.bank-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.bcell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: .25rem .15rem;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: .72rem;
+  line-height: 1.25;
+}
+.bcell small { font-size: .62rem; opacity: .82; }
+.bcell.hit { box-shadow: 0 0 0 2px #ef4444 inset; }
+.bcell.ok { box-shadow: 0 0 0 2px #10b981 inset; }
+.sw-note { font-size: .78rem; font-weight: 600; margin: .35rem 0 0 !important; }
+.sw-note.bad { color: #dc2626; }
+.sw-note.good { color: #059669; }
+:global(.dark) .sw-note.bad { color: #f87171; }
+:global(.dark) .sw-note.good { color: #34d399; }
+
+/* Software pipelining swimlanes */
+.pipe-section { margin-top: .65rem; }
+.pipe-heading { font-size: .78rem; font-weight: 600; margin-bottom: .35rem; color: var(--vp-c-text-1); }
+.pipe-track {
+  display: grid;
+  grid-template-columns: 5.4rem 1fr;
+  align-items: center;
+  gap: .45rem;
+  margin-bottom: 4px;
+}
+.p-lane { font-size: .74rem; color: var(--vp-c-text-2); font-weight: 600; }
+.p-bar {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  gap: 3px;
+}
+.pb {
+  font-size: .7rem;
+  text-align: center;
+  padding: .28rem .2rem;
+  border-radius: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb.load { background: rgba(37, 99, 235, 0.16); border: 1px solid #3b82f6; color: #1d4ed8; }
+.pb.calc { background: rgba(15, 118, 110, 0.18); border: 1px solid #0f766e; color: #0f766e; }
+.pb.wait { background: rgba(245, 158, 11, 0.16); border: 1px dashed #d97706; color: #b45309; }
+.pb.idle { background: var(--vp-c-bg); border: 1px dashed var(--vp-c-divider); color: var(--vp-c-text-3); font-weight: 400; }
+:global(.dark) .pb.load { background: rgba(59, 130, 246, 0.24); color: #93c5fd; }
+:global(.dark) .pb.calc { background: rgba(20, 184, 166, 0.24); border-color: #2dd4bf; color: #5eead4; }
+:global(.dark) .pb.wait { background: rgba(245, 158, 11, 0.22); border-color: #fbbf24; color: #fcd34d; }
+
 .mmac-legend {
   display: flex;
   flex-wrap: wrap;
@@ -422,7 +587,7 @@ figcaption {
 }
 
 @media (max-width: 639px) {
-  .mapping, .div-row {
+  .mapping, .div-row, .swizzle-wrap, .pipe-track {
     grid-template-columns: minmax(0, 1fr);
   }
   .pyr-tier.t1, .pyr-tier.t2, .pyr-tier.t3, .pyr-tier.t4 {

@@ -4,6 +4,10 @@
   --vp-c-brand-2: #1d4ed8;
   --vp-c-brand-3: #1e40af;
   --vp-sidebar-width: 296px;
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #2563eb 25%, #0f766e);
+  --vp-home-hero-image-background-image: linear-gradient(-45deg, rgba(37, 99, 235, 0.25) 45%, rgba(15, 118, 110, 0.25) 55%);
+  --vp-home-hero-image-filter: blur(44px);
 }
 
 .dark {
@@ -84,6 +88,7 @@
 }
 
 /* Upcoming / TODO chapters: muted gray to contrast cleanly with completed chapters */
+.VPSidebarItem.is-link > .item > a.link[href*="auto-analysis"] .text,
 .VPSidebarItem.is-link > .item > a.link[href*="03-isa-and-sim"] .text,
 .VPSidebarItem.is-link > .item > a.link[href*="lab10-triton-gemm-tuning"] .text,
 .VPSidebarItem.is-link > .item > a.link[href*="framework-profiling"] .text,
@@ -91,6 +96,43 @@
 .VPSidebarItem.is-link > .item > a.link[href*="attention-kvcache"] .text {
   color: var(--vp-c-text-3) !important;
   opacity: 0.65;
+}
+
+/* Homepage KPI strip */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+  margin: 1.25rem 0 1rem;
+}
+.kpi-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.kpi-card:hover {
+  border-color: var(--vp-c-brand-1);
+  transform: translateY(-1px);
+}
+.kpi-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--vp-c-brand-1);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+  margin-top: 4px;
+}
+.kpi-sub {
+  font-size: 0.76rem;
+  color: var(--vp-c-text-2);
+  margin-top: 2px;
 }
 
 /* MathJax overflow safety */

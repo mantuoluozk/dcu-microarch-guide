@@ -242,32 +242,42 @@ def plot_roofline(archive, output):
         gemm_tflops[key] = (2.0 * 4096**3 / 1e12) / (median(data["ms_samples"]) / 1e3)
 
     ridge = mmac_tflops / bw_tbs
-    xs = [0.25, 1.0, 4.0, 16.0, 64.0, ridge, 1024.0, 4096.0]
+    xs = [0.05, 0.25, 1.0, 4.0, 16.0, 64.0, ridge, 1024.0, 4096.0]
     roof_mmac = [min(mmac_tflops, bw_tbs * x) for x in xs]
     roof_valu = [min(valu_tflops, bw_tbs * x) for x in xs]
 
-    figure, axis = plt.subplots(figsize=(6.4, 4.1), layout="constrained")
+    figure, axis = plt.subplots(figsize=(6.6, 4.2), layout="constrained")
     axis.loglog(xs, roof_mmac, color=BLUE, linewidth=2.4, label=f"MMAC FP16 经验上限 ({mmac_tflops:.1f} TFLOPS)")
     axis.loglog(xs, roof_valu, color=SLATE, linestyle="--", linewidth=1.6, label=f"VALU FP32 上限 ({valu_tflops:.1f} TFLOPS)")
     axis.axvline(ridge, color=AMBER, linestyle=":", linewidth=1.3)
-    axis.text(ridge * 1.12, 0.75, f"拐点 ≈ {ridge:.0f} FLOPs/B\n(逻辑带宽 {bw_tbs:.3f} TB/s)",
-              color=AMBER, fontsize=9.5, va="bottom")
+    axis.text(ridge * 1.12, 0.14, f"拐点 ≈ {ridge:.0f} FLOPs/B\n(逻辑带宽 {bw_tbs:.3f} TB/s)",
+              color=AMBER, fontsize=9.2, va="bottom")
 
-    # Plot representative workloads (logical AI)
+    # Theoretical reference point for 1.1 Vector Add (1 FLOP / 12 B = 0.083 FLOPs/B)
+    vadd_ai = 1.0 / 12.0
+    vadd_ceil = bw_tbs * vadd_ai
+    axis.scatter([vadd_ai], [vadd_ceil], facecolors="white", edgecolors=SLATE, s=56, zorder=5, linewidth=1.8)
+    axis.annotate("1.1 向量加法 (理论落点)\n0.083 FLOPs/B · 极端访存受限",
+                  (vadd_ai, vadd_ceil), xytext=(12, 24), textcoords="offset points",
+                  fontsize=8.6, color=SLATE, fontweight="bold", ha="left",
+                  bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85),
+                  arrowprops=dict(arrowstyle="-", color=SLATE, lw=0.8, alpha=0.7))
+
+    # Plot representative measured workloads (logical AI)
     points = [
-        (1.25, 1.2938 * 1.25, "E08 Triton RMSNorm\n(访存受限，贴近斜坡)", TEAL, (12, -28), "left"),
+        (1.25, 1.2938 * 1.25, "E08 Triton RMSNorm (历史)\n1.25 FLOPs/B · 贴近斜坡", TEAL, (12, -26), "left"),
         (1365.3, gemm_tflops["base"], f"E09 Triton GEMM 基准\n({gemm_tflops['base']:.1f} TFLOPS)", AMBER, (0, -34), "center"),
         (1365.3, gemm_tflops["torch"], f"E09 rocBLAS GEMM\n({gemm_tflops['torch']:.1f} TFLOPS)", BLUE, (-14, -30), "right"),
     ]
     for ai, perf, label, color, offset, ha in points:
         axis.scatter([ai], [perf], color=color, s=54, zorder=5, edgecolors="white", linewidth=0.8)
         axis.annotate(label, (ai, perf), xytext=offset, textcoords="offset points",
-                      fontsize=9, color=color, fontweight="bold", ha=ha,
+                      fontsize=8.8, color=color, fontweight="bold", ha=ha,
                       bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85),
                       arrowprops=dict(arrowstyle="-", color=color, lw=0.8, alpha=0.6))
 
-    axis.set_xlim(0.3, 6000)
-    axis.set_ylim(0.4, 720)
+    axis.set_xlim(0.05, 6000)
+    axis.set_ylim(0.07, 750)
     axis.set_xlabel("计算强度 (FLOPs / 逻辑字节，对数刻度)")
     axis.set_ylabel("实测性能 (TFLOPS，对数刻度)")
     axis.set_title("BW100 / gfx936 经验 Roofline 对照（逻辑字节口径）", loc="left")

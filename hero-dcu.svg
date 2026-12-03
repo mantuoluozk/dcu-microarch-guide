@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 320" fill="none">
+  <defs>
+    <linearGradient id="bgGlow" x1="20" y1="20" x2="340" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0ea5e9" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0.2"/>
+    </linearGradient>
+    <linearGradient id="chipBorder" x1="40" y1="30" x2="320" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+    <linearGradient id="roofLine" x1="72" y1="242" x2="292" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#14b8a6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Soft radial card glow -->
+  <rect x="20" y="18" width="320" height="284" rx="28" fill="url(#bgGlow)"/>
+  <rect x="34" y="32" width="292" height="256" rx="20" fill="#0f172a" fill-opacity="0.92" stroke="url(#chipBorder)" stroke-width="1.8"/>
+
+  <!-- Top header bar inside die -->
+  <circle cx="56" cy="54" r="4" fill="#3b82f6"/>
+  <circle cx="70" cy="54" r="4" fill="#14b8a6"/>
+  <circle cx="84" cy="54" r="4" fill="#f59e0b"/>
+  <text x="102" y="58" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">BW100 · gfx936 · 64 CU</text>
+
+  <!-- Stylized CU Matrix Grid (4x2 tiles) -->
+  <g stroke="#334155" stroke-width="1">
+    <rect x="54" y="74" width="56" height="32" rx="6" fill="#1e293b"/>
+    <rect x="118" y="74" width="56" height="32" rx="6" fill="#1e293b"/>
+    <rect x="182" y="74" width="56" height="32" rx="6" fill="#1e293b"/>
+    <rect x="246" y="74" width="56" height="32" rx="6" fill="#1d4ed8" fill-opacity="0.32" stroke="#3b82f6"/>
+
+    <rect x="54" y="114" width="56" height="32" rx="6" fill="#0f766e" fill-opacity="0.28" stroke="#14b8a6"/>
+    <rect x="118" y="114" width="56" height="32" rx="6" fill="#1e293b"/>
+    <rect x="182" y="114" width="56" height="32" rx="6" fill="#1e293b"/>
+    <rect x="246" y="114" width="56" height="32" rx="6" fill="#1e293b"/>
+  </g>
+  <g fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" text-anchor="middle">
+    <text x="82" y="93">CU 0</text>
+    <text x="146" y="93">CU 1</text>
+    <text x="210" y="93">CU 2</text>
+    <text x="274" y="93" fill="#93c5fd" font-weight="700">MMAC</text>
+    <text x="82" y="133" fill="#5eead4" font-weight="700">LDS</text>
+    <text x="146" y="133">Wave64</text>
+    <text x="210" y="133">vL1 32K</text>
+    <text x="274" y="133">CU 63</text>
+  </g>
+
+  <!-- Shared L2 Bar -->
+  <rect x="54" y="156" width="248" height="18" rx="5" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="178" y="168.5" fill="#e2e8f0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" text-anchor="middle">Shared L2 Cache · 8 MiB  |  HBM 64 GiB</text>
+
+  <!-- Mini Roofline Visual inside die -->
+  <rect x="54" y="184" width="248" height="84" rx="8" fill="#020617" stroke="#1e293b" stroke-width="1"/>
+  <line x1="72" y1="250" x2="288" y2="250" stroke="#334155" stroke-width="1"/>
+  <line x1="72" y1="196" x2="72" y2="250" stroke="#334155" stroke-width="1"/>
+  <!-- Roofline polyline -->
+  <polyline points="78,248 168,204 282,204" stroke="url(#roofLine)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Ridge vertical dashed -->
+  <line x1="168" y1="196" x2="168" y2="250" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3 3"/>
+  <!-- Sample workload dots -->
+  <circle cx="102" cy="236" r="4" fill="#14b8a6"/>
+  <circle cx="240" cy="212" r="4.2" fill="#60a5fa"/>
+  <circle cx="240" cy="229" r="3.8" fill="#f59e0b"/>
+  <text x="80" y="196" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5">333.5 TFLOPS</text>
+  <text x="200" y="245" fill="#f59e0b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5">Ridge ≈ 244</text>
+</svg>

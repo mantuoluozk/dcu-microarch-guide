@@ -70,7 +70,7 @@ global_store_dword v[0:1], v2, off
 
 BW100 的 HIP 设备属性另有一个 **每 Block 最多 64 KiB LDS** 的报告值。LDS 是第 1 节里给线程交换数据的共享空间，这个上限和上表的缓存容量是两项不同的设备属性。[HIP 设备属性探测源码](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/01_device_info_and_isa.hip)
 
-::: details 查看自己机器的缓存报告
+### 查看自己机器的缓存报告
 
 先运行 `rocminfo`，找到 `Marketing Name` 为 BW100 且 `Name` 为 gfx936 的设备条目，查看 `Cache Info`。要看驱动明细，把下面的 8 换成同一条目里显示的 `Node` 编号。这个步骤适用于能访问该拓扑的 Linux DTK 环境。
 
@@ -82,8 +82,6 @@ grep -h -E '^(level|size|type) ' /sys/class/kfd/kfd/topology/nodes/"$node"/cache
 ```
 
 每行开头是同类记录的数量，`level` 是缓存级别，`size` 在此报告以 KiB 计。`type 9` 对应设备数据缓存，`type 10` 对应设备指令缓存。
-
-:::
 
 ## 4. 谁在等什么 {#区分三种等待}
 

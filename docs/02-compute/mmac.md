@@ -97,11 +97,9 @@ CPU 按行、列和 k 三层循环独立计算参考值，逐项比较 256 个�
 
 :::
 
-::: details 查看完整的校验程序
+### 完整校验程序源码
 
 <<< ../../experiments/tutorial_mmac_tile.hip{cpp}
-
-:::
 
 ## 5. 怎样读延迟和吞吐
 

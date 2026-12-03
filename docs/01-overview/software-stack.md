@@ -83,11 +83,9 @@ if (i < count) {
 3. **执行。** CU 从驻留的 wave 中选择就绪指令发射。向量加法里的有效线程读取 A、B，做加法，写回 C。
 4. **完成。** Block 执行结束后释放资源。Host 可用同步调用或事件观察已提交工作何时完成。
 
-::: details 进阶阅读 · 软件栈怎样接上设备
+### 进阶阅读 · 软件栈怎样接上设备
 
 应用可以直接用 HIP 提交手写 Kernel，也可以经由 PyTorch 等框架选择算子库（如 rocBLAS、lightop）或由 Triton 编译的 Kernel。Triton 编译会经过 TTIR、TTGIR 和 LLVM IR 等中间表示，再生成目标设备代码。常见的 DTK/HSA 路径中，Runtime 将 Kernel 派发信息写入设备队列中的 AQL 包，再用 doorbell 通知设备有新工作。驱动提供设备访问、队列和内存映射所需的支持。具体算子实际走了哪套实现，可以用 [Profiling 工具](../profiling/01-toolchain-overview.md) 查看派发记录。
-
-:::
 
 ### 硬件结构参考 {#_1-2-dcu-的物理硬件组织}
 
@@ -139,11 +137,9 @@ BW100 gfx936:sramecc+:xnack- | 4 blocks x 256 threads | wave size 64 | 1000 outp
 
 第一次阅读源码时，可以只找这几处。先找复制 A、B 的两行 `hipMemcpy(..., hipMemcpyHostToDevice)`，再找 `hipLaunchKernelGGL`，最后找 `hipMemcpyDeviceToHost`，看结果怎样回到 CPU。没有设备时，可以用上面的输出跟着手算，后续几节也提供相应的实测片段。
 
-::: details 查看带注释的完整 HIP 示例
+### 带注释的完整 HIP 示例
 
 <<< ../../experiments/vector_add_tutorial.hip{cpp}
-
-:::
 
 ## 5. 思考题
 

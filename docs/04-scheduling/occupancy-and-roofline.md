@@ -70,15 +70,13 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 05_occupancy_and_ilp.hip -o 05_occupa
 
 两组都应输出 `pass`。每个 Block 有四个 wave，可以用第二列乘以 4 验算第三列。驻留上限来自 HIP API。预留更多 LDS 后，可供 CU 调度的 wave 上限下降，实测耗时上升。后面会看到，把更多独立工作放进一个 wave 也能改变耗时。
 
-::: details 进阶阅读 · 增加同一个 wave 内的独立工作与“为何 VGPR 降了反而变慢”
+### 进阶阅读 · 增加同一个 wave 内的独立工作与“为何 VGPR 降了反而变慢”
 
 ![BW100 独立加载链对照。4 wave/CU 的驻留上限下 8 条链最快，32 wave/CU 的驻留上限下 2 条链最快。](/data/bw100-20261118/figures/e04-occupancy-ilp.png)
 
 E04 用动态 LDS 改变驻留上限，每个线程始终读同一组 64 个节点。上限是 **4 wave/CU** 时，8 条链把耗时从约 0.4560 ms 降到 0.2278 ms；上限是 **32 wave/CU** 时，2 条链最快。链数增加也改变循环次数、地址发射顺序和 VGPR 用量。数据说明收益随配置变化，具体因素的贡献还需要独立对照。[E04 方法与 PMC](../labs/lab04-occupancy-ilp.md)
 
 **为什么“VGPR 用得更少 / Occupancy 更高”不一定更快？** 因为压低寄存器往往意味着缩小矩阵分块（Tile），从而牺牲了片上数据复用、让 $K$ 维主循环翻倍。例如在 E09 中，只把 `BK` 从 32 降到 16，报告的 VGPR 从 144 降到 112（LDS 仍为 8704 B，scratch 仍为 0），耗时却从 `1.4120 ms` 升至 `1.4973 ms`。因此 Occupancy 只是延迟隐藏能力的上界参考，优化时必须兼顾数据复用与指令总数。[E09 GEMM 消融](../labs/lab07-triton-gemm-vs-rocblas.md)
-
-:::
 
 ## 4. 用 Roofline 模型一眼定位瓶颈 {#_6-5-roofline-模型与-bw100-对照}
 

@@ -68,3 +68,20 @@ GPU 里有两种截然不同的算术单元：
 <<< ../public/data/bw100-20261118/e07.txt{text}
 
 :::
+
+## BW1100 进阶实测 · 写回布局与编译器接口 {#bw1100-mmac}
+
+`hcu-isa-bench` 在 2026-12-07 使用 **BW1100（`gfx938`）、DTK 26.04.1、DCC 25.10.0** 测量了多个 MMAC 指令变体。下表选取同为 `16×16×16`、FP16 输入和 FP32 累加的两个用例。吞吐来自操作数已在 VGPR 中的指令微基准，完整 GEMM 的耗时还包含加载、重排和写回。[hcu-isa-bench 实测工程](https://developer.sourcefind.cn/codes/tsoc/hcu-isa-bench)
+
+| 用例 | Lane 0 在第 0 行写回的列 | 指令吞吐（TFLOPS） |
+|---|---|---:|
+| 普通 FP16（`new_f32_16x16x16_f16`） | 0、4、8、12 | 301.59 |
+| `_lit_lts` FP16（`mod_f16_16x16x16_lit_lts`） | 0、1、2、3 | 301.53 |
+
+两个用例的实测吞吐接近，写回时各 lane 负责的列却不同。用例先探测寄存器分量到矩阵坐标的映射，再用小整数矩阵逐项核对 $D=A\times B+C$。表中的列号和吞吐取自项目提交 `91428ee` 的 `evidence/res/`，对应各用例同名的 JSON 文件。换一条指令时，可以像 1.5 的小程序一样先把结果写回矩阵，再逐项对照 CPU 的计算结果。[回到 1.5 的写回布局](../02-compute/mmac.md)
+
+::: tip FP8 内置函数编译失败时，继续看汇编和正确性
+
+在这套环境中，clang 未识别 `__builtin_hcu_mmac_f32_16x16x32_fp8_fp8`（用例 `new_fp8_fp8`）。同一项目改用 `v_mmac_f32_16x16x32_fp8_fp8` 内联汇编（用例 `asm_fp8_fp8`），成功生成指令，并通过矩阵结果校验。排查时可以依次确认编译器能否识别内置函数、汇编器能否生成目标指令，以及运行结果能否通过参考实现的校验。[hcu-isa-bench 源码与失败记录](https://developer.sourcefind.cn/codes/tsoc/hcu-isa-bench)
+
+:::

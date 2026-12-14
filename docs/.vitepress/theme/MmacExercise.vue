@@ -35,7 +35,7 @@ function activeCell(name: 'A' | 'B' | 'D', r: number, c: number) {
 }
 
 const formats = { FP32: 32, FP16: 16, BF16: 16, FP8: 8, INT4: 4 }
-const dtype = ref<keyof typeof formats>('BF16')
+const dtype = ref<keyof typeof formats>('FP16')
 const bits = computed(() => formats[dtype.value])
 const valuesPerRegister = computed(() => 32 / bits.value)
 
@@ -85,7 +85,7 @@ const usefulRows = ref(4)
       </label>
     </div>
     <div class="presets" aria-label="常用 Lane">
-      <button v-for="preset in [0, 2, 16, 63]" :key="preset" type="button" :aria-pressed="lane === preset" @click="lane = preset">Lane {{ preset }}</button>
+      <button v-for="preset in [0, 2, 16, 18, 50, 63]" :key="preset" type="button" :aria-pressed="lane === preset" @click="lane = preset">Lane {{ preset }}</button>
     </div>
     <div class="maps">
       <div v-for="name in mapNames" :key="name" class="matrix-panel">
@@ -119,7 +119,7 @@ const usefulRows = ref(4)
       </label>
     </div>
     <div v-for="register in 2" :key="register" class="register">
-      <strong>VGPR {{ register - 1 }} <small>32 bit</small></strong>
+      <strong>v{{ register + 4 }} <small>32 bit</small></strong>
       <div class="register-values" :style="{ gridTemplateColumns: `repeat(${valuesPerRegister}, minmax(0, 1fr))` }">
         <span v-for="field in valuesPerRegister" :key="field" class="a">a{{ (register - 1) * valuesPerRegister + field - 1 }}</span>
       </div>

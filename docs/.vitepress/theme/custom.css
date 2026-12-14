@@ -98,6 +98,16 @@
   opacity: 0.65;
 }
 
+/* Keep the complete navigation and the search button on tablet widths. */
+@media (min-width: 768px) and (max-width: 1119px) {
+  .VPNavBar .VPNavBarSearch { padding-left: 12px; }
+  .VPNavBar .DocSearch-Button { width: 40px; padding: 0; justify-content: center; }
+  .VPNavBar .DocSearch-Search-Icon { margin-right: 0; top: 0; }
+  .VPNavBar .DocSearch-Button-Keys,
+  .VPNavBar .DocSearch-Button-Placeholder { display: none; }
+  .VPNavBar .VPNavBarMenuLink { padding: 0 6px; }
+}
+
 /* Homepage KPI strip */
 .kpi-grid {
   display: grid;
@@ -147,4 +157,52 @@ mjx-container {
   .VPDoc {
     padding: 32px 48px 96px !important;
   }
+}
+
+/* The first info block in each lesson is its glossary, after the opening paragraphs. */
+.part-one .vp-doc h1 ~ .custom-block.info > ul {
+  display: grid;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.part-one .vp-doc h1 ~ .custom-block.info > ul > li {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 7px 0;
+  line-height: 1.65;
+}
+.part-one .vp-doc h1 ~ .custom-block.info > ul > li + li {
+  border-top: 1px solid var(--vp-c-divider);
+}
+@media (max-width: 540px) {
+  .part-one .vp-doc h1 ~ .custom-block.info > ul > li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* Part one opens each lesson with a question and uses the same exercise layout. */
+.part-one .vp-doc h1 + p > strong:first-child {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--vp-c-brand-1);
+  font-size: 1.08em;
+}
+.part-one .vp-doc :is(.practice, .mmac-demo, .microarch-figure) {
+  scroll-margin-top: calc(var(--vp-nav-height) + 56px);
+}
+.part-one .vp-doc :is(.practice, .mmac-demo) {
+  font-size: 15px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+.part-one .vp-doc :is(.practice, .mmac-demo) :is(button, select) {
+  min-height: 40px;
+  font-size: 14px;
+}
+.part-one .vp-doc .custom-block.info .custom-block-title {
+  color: var(--vp-c-brand-1);
 }

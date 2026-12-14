@@ -1,0 +1,32 @@
+.practice {
+  margin: 18px 0 24px;
+  padding: clamp(12px, 3vw, 22px);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+  overflow-wrap: anywhere;
+}
+.practice p { margin: 10px 0; line-height: 1.7; }
+.practice small { display: block; margin-top: 10px; color: var(--vp-c-text-2); font-size: 13px; }
+.choices { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 14px 0; }
+.choices label { display: grid; gap: 4px; font-weight: 600; min-width: 0; font-size: 14px; }
+.practice :is(button, select, input) { color: var(--vp-c-text-1); font: inherit; min-height: 40px; max-width: 100%; }
+.practice :is(button, select) {
+  padding: 5px 10px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 7px;
+  background: var(--vp-c-bg);
+  cursor: pointer;
+  font-size: 14px;
+}
+.practice select { appearance: auto; padding-right: 16px; }
+.practice input { accent-color: var(--vp-c-brand-1); width: min(48vw, 220px); }
+.practice button:hover { border-color: var(--vp-c-brand-1); }
+.practice button[aria-pressed="true"] { color: var(--vp-c-brand-1); border-color: currentColor; background: var(--vp-c-brand-soft); }
+.practice :is(button, input, select):focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: 2px; }
+.bar-row { display: grid; gap: 8px; align-items: center; grid-template-columns: 4em 1fr 6.8em; font-size: 13px; margin: 6px 0; }
+.bar-row b { text-align: right; }
+.track { background: var(--vp-c-default-soft); border-radius: 4px; overflow: hidden; }
+.track i { display: block; height: 12px; background: var(--vp-c-brand-1); }
+.feedback { border-left: 3px solid var(--vp-c-brand-1); padding: 8px 12px; background: var(--vp-c-bg); border-radius: 0 6px 6px 0; }
+.feedback p:last-child { margin-bottom: 0; }

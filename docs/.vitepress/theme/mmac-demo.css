@@ -25,7 +25,7 @@
 }
 
 .mmac-demo :is(button, select, input[type='number']) {
-  min-height: 38px;
+  min-height: 40px;
   max-width: 100%;
   padding: 4px 9px;
   border: 1px solid var(--vp-c-divider);
@@ -35,7 +35,7 @@
 
 .mmac-demo button:not(:disabled), .mmac-demo summary { cursor: pointer; }
 .mmac-demo select { appearance: auto; padding-inline-end: 18px; }
-:global(.dark) .mmac-demo select { color-scheme: dark; }
+.dark .mmac-demo select { color-scheme: dark; }
 .mmac-demo button:disabled { opacity: .55; }
 .mmac-demo button[aria-pressed='true'] {
   border-color: var(--vp-c-brand-1);
@@ -79,7 +79,7 @@
   border: 1px solid var(--vp-c-divider);
   border-radius: 5px;
   min-width: 0;
-  min-height: 38px;
+  min-height: 40px;
   padding: 1px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;

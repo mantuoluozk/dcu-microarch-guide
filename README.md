@@ -8,9 +8,9 @@
 
 <p align="center">
   <a href="https://mantuoluozk.github.io/dcu-microarch-guide/"><strong>在线阅读</strong></a> ·
+  <a href="https://mantuoluozk.github.io/dcu-microarch-guide/00-plan/methodology.html">优化方法论总纲</a> ·
   <a href="https://mantuoluozk.github.io/dcu-microarch-guide/01-overview/software-stack.html">从 1.1 开始学习</a> ·
-  <a href="https://mantuoluozk.github.io/dcu-microarch-guide/05-modeling/auto-analysis.html">Agent 约束卡</a> ·
-  <a href="https://mantuoluozk.github.io/dcu-microarch-guide/roadmap.html">更新计划</a>
+  <a href="https://mantuoluozk.github.io/dcu-microarch-guide/05-modeling/auto-analysis.html">Agent 约束卡</a>
 </p>
 
 > **第一部分「微架构原理」已完成双算子主线改版**（1.1–1.6），同步提供**面向 AI Agent 的机器可读硬件约束卡**（`dcu-arch-profile.yaml`）与诊断决策树。
@@ -23,7 +23,8 @@
 
 | 模块 | 主要内容 | 状态 |
 | --- | --- | :---: |
-| [第一部分 · 微架构原理](https://mantuoluozk.github.io/dcu-microarch-guide/01-overview/software-stack.html) | 双算子主线拆解启动映射、4 组 SIMD、SGPR/VGPR、LDS/Bank Conflict/双缓冲、32 wave/CU 驻留与 Roofline、MMAC 与 Tiled GEMM 解剖。 | **已完成** |
+| [优化方法论总纲](https://mantuoluozk.github.io/dcu-microarch-guide/00-plan/methodology.html) | 四层流水线气泡消除漏斗（L0→L3）+ 四门禁反直觉验证法、硬件档案跨代迁移、Agent 人机协同与软硬反哺机制。 | **已发布** |
+| [第一部分 · 微架构原理](https://mantuoluozk.github.io/dcu-microarch-guide/01-overview/software-stack.html) | 双算子主线拆解启动映射、4 组 SIMD、SGPR/VGPR、LDS/Bank Conflict/双缓冲、时间片与三级流水线、32 wave/CU 驻留与 Roofline、MMAC 与 Tiled GEMM 解剖。 | **已完成** |
 | [第二部分 · Profiling 工具链](https://mantuoluozk.github.io/dcu-microarch-guide/profiling/01-toolchain-overview.html) | `torch.profiler`、`hipprof` PMC 采集、自研 CSV 解析与 Diff 工具、`.s` 汇编检查清单（DCUSIM 待补充）。 | 持续更新 |
 | [第三部分 · BW100 实战实验](https://mantuoluozk.github.io/dcu-microarch-guide/labs/) | E01–E10 全量覆盖合并访存、LDS 冲突、分支发散、Occupancy/ILP、Wave Shuffle、延迟阶梯、MMAC 峰值、融合 RMSNorm、GEMM 消融与真实推理 Shape 调优。 | **已实测** |
 | [第四部分 · 大模型推理优化](https://mantuoluozk.github.io/dcu-microarch-guide/cases/llm-operators-playbook.html) | SGLang `Qwen3-8B` 真实热点与 HIP Graph（1.95×）、W8A8（465 TOPS）与 MoE Grouped GEMM（3.75×）、FA2/PagedAttention（916 GB/s）、LSTM Persistent 与六步优化法。 | **已实测** |

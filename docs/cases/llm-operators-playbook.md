@@ -1,6 +1,6 @@
 # 4.5 大模型关键算子映射、六步优化法与硬件反馈
 
-本页将全站沉淀的 DCU 微架构知识、Profiling 工具链与 [Agent 约束层](../05-modeling/auto-analysis.md) 汇总为一套面向大模型推理算子的标准分析清单，便于团队成员或 AI Agent 在遇到新算子时按同一流程推进。
+本页是 [海光 DCU 大模型推理性能优化方法论总纲](../00-plan/methodology.md) 在具体算子层的落地手册，将全站沉淀的 DCU 微架构知识、Profiling 工具链与 [Agent 约束层](../05-modeling/auto-analysis.md) 汇总为算子映射表与六步排查流程。
 
 ## 相关实测案例
 

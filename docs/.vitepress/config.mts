@@ -48,8 +48,8 @@ export default defineConfig({
 
     nav: [
       { text: '首页', link: '/' },
+      { text: '优化方法论', link: '/00-plan/methodology' },
       { text: '微架构原理', link: '/01-overview/software-stack' },
-      { text: 'BW100 基线', link: '/baselines/bw100-gfx936' },
       { text: 'Profiling 工具', link: '/profiling/01-toolchain-overview' },
       { text: '实战实验', link: '/labs/' },
       { text: '大模型优化', link: '/cases/llm-operators-playbook' },
@@ -58,10 +58,11 @@ export default defineConfig({
 
     sidebar: [
       {
-        text: '专题总览',
+        text: '专题总览与方法论',
         collapsed: false,
         items: [
           { text: '首页导览', link: '/' },
+          { text: '性能优化方法论总纲', link: '/00-plan/methodology' },
           { text: '专题实施方案', link: '/00-plan/research-plan' },
           { text: 'BW100 实测基线', link: '/baselines/bw100-gfx936' }
         ]
@@ -73,7 +74,7 @@ export default defineConfig({
           { text: '1.1 从 Kernel 启动到 CU', link: '/01-overview/software-stack' },
           { text: '1.2 CU、Wavefront 与计算路径', link: '/02-compute/cu-and-simt' },
           { text: '1.3 数据路径、缓存与同步', link: '/03-memory/memory-hierarchy' },
-          { text: '1.4 调度、Occupancy 与 Roofline', link: '/04-scheduling/occupancy-and-roofline' },
+          { text: '1.4 调度、流水线与 Roofline', link: '/04-scheduling/occupancy-and-roofline' },
           { text: '1.5 MMAC 与 Tiled GEMM 解剖', link: '/02-compute/mmac' },
           { text: '1.6 三分钟白板复述与双算子自检', link: '/01-overview/whiteboard-review' }
         ]

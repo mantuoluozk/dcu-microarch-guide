@@ -16,7 +16,7 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 我们从大模型里最常见的**残差连接**切入：一层网络算出 `y` 后，把它和输入 `x` 相加，代码只有一行 `out = x + y`。在 BW100 上，我们只改线程的分组方式（每块 256 / 128 / 64 个线程）：处理 1 行数据时三者耗时几乎一样，但处理 128 行时，慢的版本耗时却是快的 **3.45 倍**！
 
-这节课沿着这条线索，分三步走完：先弄清线程怎么分组，再亲手跑通第一个 HIP 加法程序，最后用实测数据揭开 **“为什么调整 Block 大小会差出 3~4 倍”** 的谜底。
+这节课先用一张图看清代码到硬件的全链路，再拆解线程分组与 3.45 倍耗时差的根因，最后亲手在 BW100 上跑通你的第一个 HIP 加法程序。
 
 ::: info 先认识这几个词
 
@@ -28,7 +28,24 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 :::
 
-## 1. 线程怎么分组：Grid、Block 与 Wave64 {#_1-软件任务与硬件位置}
+## 1. 全景视角：一行模型代码怎么落到 DCU 硬件上 {#_1-2-dcu-的物理硬件组织}
+
+平时写大模型代码时，你通常只写 `out = x + y`，并不会直接操作硬件。在动手拆线程之前，先用 10 秒钟看清这行代码一路穿透软件栈落到 DCU 芯片上的完整路径：
+
+```text
+PyTorch / vLLM / SGLang（一行 out = x + y 或 torch.matmul）
+  ↓  选择算子库（rocBLAS / lightop）或编译器（Triton：TTIR → TTGIR → LLVM IR）
+设备端 ISA 机器指令（hipcc -save-temps 可导出人可读的 .s 汇编）
+  ↓  HIP / DTK / HSA 运行时把派发参数打包成 AQL 包，敲响 doorbell 通知硬件
+命令处理器（Command Processor, CP）接收任务并把 Block 分派到各 CU
+  ├─ 64 个 CU：Wave64 调度、SALU/VALU/MMAC 执行、SGPR/VGPR、LDS、L1 缓存
+  ├─ 片上互连与全卡共享 L2 缓存（BW100 为 8 MiB）
+  └─ 显存控制器与 HBM 高带宽显存（BW100 为 64 GiB）
+```
+
+带着这张地图，下面我们把镜头推进到中间最关键的一步：**命令处理器（CP）拿到任务后，怎样把成千上万个线程分派给 64 个 CU？**
+
+## 2. 线程怎么分组：Grid、Block 与 Wave64 {#_1-软件任务与硬件位置}
 
 假设一个 Transformer 的隐藏维度是 `4096`（1 个 token 用 4096 个数表示）。把 `128` 个 token 排在一起，就是一张 `128 × 4096` 的二维表。做残差相加时，每个输出元素只依赖对应位置的两个输入，彼此完全独立，非常适合让成千上万个线程同时算。
 
@@ -36,7 +53,7 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 ### 为什么需要 Block？
 
-假如只有 1 行输入（`4096` 个元素），总共需要 `4096` 个线程。BW100 有 `64` 个 CU，硬件不会把 4096 个线程一个一个零散派发，而是以 **Block** 为单位分派给各个 CU：
+假如只有 1 行输入（`4096` 个元素），总共需要 `4096` 个线程。硬件不会把 4096 个线程一个一个零散派发，而是以 **Block** 为单位分派给 64 个 CU：
 
 | 每 Block 线程数 | 提交的 Block 总数 | 最多能同时分给多少个 CU |
 |---:|---:|---:|
@@ -44,9 +61,9 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 | 128 | `4096 ÷ 128 = 32` | 32 |
 | 64 | `4096 ÷ 64 = 64` | 64 |
 
-光看这张表，很容易产生一个直觉：“把每块改成 64 线程，能让 64 个 CU 全都分到活，应该更快吧？”先把这个猜想记在心里，第 3 节我们直接上真机检验。
+光看这张表，很容易产生一个直觉：“把每块改成 64 线程，能让 64 个 CU 全都分到活，应该更快吧？”先记下这个猜想，下一节直接上真机揭晓答案。
 
-### 进入 CU 之后：Wave64
+### 进入 CU 之后：Wave64 与下标计算
 
 一个 Block 被分派到某个 CU 后，硬件还会把块内线程每 **64 个**编成一组，共用同一条指令流向前推进。这个硬件执行组叫 **Wavefront**（简称 **wave**，HIP 接口里常称 warp），其中每个位置叫一个 **lane**（编号 `0 ~ 63`）。
 
@@ -55,12 +72,7 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 **核心认知：** 调整 Block 大小**不会改变总计算量，也不会改变总 wave 数**，它改变的是 **Block 总数** 以及 **每个 Block 里包含几个 wave**。
 
-## 2. 从一行代码到跑通第一个 HIP Kernel {#一次-launch-怎么结束}
-
-现实中的数据长度未必刚好是 256 的倍数。为了顺便练手**边界检查**（也是 1.2 和 1.3 读汇编的素材），我们用 **1000 个元素**、每块 `256` 线程来写第一个完整程序：
-
-- 需要启动的 Block 数向上取整：`ceil(1000 / 256) = 4` 块，共 `1024` 个线程；
-- 每个线程用统一公式算出自己负责的全局下标：
+当数据长度不是 256 的整数倍时（比如 **1000 个元素**），Block 数需要向上取整（`ceil(1000 / 256) = 4` 块，共 1024 个线程），每个线程通过统一公式算出自己的全局下标，并用 `if` 拦住末尾越界的 24 个线程：
 
 ```cpp
 // Block 起点 + 块内偏移 = 全局下标
@@ -71,55 +83,17 @@ if (i < count) {
 }
 ```
 
-CPU 端通过 `hipLaunchKernelGGL` 提交任务，整个执行过程只有四步：**准备并拷贝输入（`hipMemcpy`）→ 启动 Kernel（`hipLaunchKernelGGL`）→ DCU 将 Block 分派到 CU 驻留执行 → 等待完成（`hipDeviceSynchronize`）并拷回结果校验**。
-
-```cpp
-// dim3(4) 是 Block 数，dim3(256) 是每块线程数；中间两个 0 为动态 LDS 字节数与默认 stream
-hipLaunchKernelGGL(tutorial_add, dim3(4), dim3(256), 0, 0,
-                   device_a, device_b, device_c, 1000);
-```
-
 <MicroarchDiagram kind="mapping" />
 
 **动手试一试：** 先选 `4096` 个元素，把每块线程数从 `256` 切到 `64`，观察 Block 数和总 wave 数的变化；再切回 `1000` 个元素，看看最后一个 wave 里有多少个有效线程。
 
 <WavePractice mode="launch" />
 
-### 动手实战 · 在 BW100 上编译并运行 {#动手运行}
-
-登录已加载 DTK 环境的实验机，获取本仓库并编译运行。`-save-temps` 会保留设备端 `.s` 汇编文件，下一节直接用它追踪边界掩码与访存指令。[实验环境检查](../labs/lab-setup.md)
-
-```bash
-git clone https://github.com/mantuoluozk/dcu-microarch-guide.git
-cd dcu-microarch-guide/experiments
-hipcc -O3 -std=c++17 --offload-arch=gfx936 -save-temps vector_add_tutorial.hip -o tutorial_add
-./tutorial_add
-```
-
-BW100 实机输出：
-
-```text
-BW100 gfx936:sramecc+:xnack- | 4 blocks x 256 threads | wave size 64 | 1000 outputs verified, 24 untouched
-```
-
-`1000 outputs verified` 表示前 1000 个加法结果全部正确，`24 untouched` 证明末尾预留的 24 个越界位置保持原值 `-1` 未被误写。
-
-### 带注释的完整 HIP 示例
-
-<<< ../../experiments/vector_add_tutorial.hip{cpp}
-
 ## 3. 实测解谜：调整 Block 大小，加法会更快吗？ {#add-blocks}
 
-现在回到开头的猜想：把每块线程数从 `256` 调小到 `64`，让更多 CU 有机会分到任务，加法真的会更快吗？
+现在来检验第 2 节的猜想：把每块线程数从 `256` 调小到 `64`，让更多 CU 有机会分到任务，加法真的会更快吗？
 
-我们在 BW100 上固定同一个 FP32 加法 Kernel，每行 `4096` 个元素，分别测试 **1 行、128 行、8192 行** 三种规模，只改每块线程数（`256 / 128 / 64`）：
-
-```bash
-hipcc -O3 -std=c++17 --offload-arch=gfx936 tutorial_add_blocks.hip -o add_blocks
-./add_blocks > add-blocks.csv
-```
-
-把 **Block 总数** 和 **折合每块耗时** 一起列出来，答案瞬间就浮出水面了（耗时为 27 轮独立测量的中位数，单位微秒 `µs`）：
+我们在 BW100 上固定同一个 FP32 加法 Kernel，每行 `4096` 个元素，分别测试 **1 行、128 行、8192 行** 三种规模，只改每块线程数（`256 / 128 / 64`）。把 **Block 总数** 和 **折合每块耗时** 一起列出来，答案瞬间就浮出水面了（耗时为 27 轮独立测量的中位数，单位微秒 `µs`）：
 
 | 输入规模（逻辑读写量） | 每块线程数 | Block 总数 | BW100 实测耗时 | 折合每块耗时 | 相对 256 线程 |
 |---|---:|---:|---:|---:|---:|
@@ -146,7 +120,9 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 tutorial_add_blocks.hip -o add_blocks
 
 1. **必须是 `64`（Wave64）的整数倍**：不要设 32、65、129 这种非对齐大小，否则硬件仍按 64 槽位分配，白白浪费尾波算力（见 [1.4 尾波实测](../04-scheduling/occupancy-and-roofline.md)）。
 2. **常规算子从 `256`（4 wave）或 `512`（8 wave）起步**：既能让单个 Block 填满 CU 内的 4 组 SIMD，又能把 Block 总数压低，避开“碎 Block 堵死分派口”的陷阱。
-3. **单线程活太轻时，别光调 Block 大小**：即便 8192 行用了 `256` 线程，有效带宽也才 `384 MiB / 508 µs ≈ 793 GB/s`（远未打满 BW100 显存带宽），依然被 13 万个短命 Block 拖累。真正想跑满带宽，要靠 **向量化（`float4` 每线程一次搬 4 个数）** 或 **Grid-Stride Loop（每线程多算几个元素）**，把 Block 总数再压低几倍！
+3. **单线程活太轻时，别光调 Block 大小**：即便 8192 行用了 `256` 线程，有效带宽也才 `384 MiB / 508 µs ≈ 793 GB/s`（仍卡在 `3.88 ns/块` 的分派上限上）。我们在 BW100（DTK 26.04.1）上继续把 `8192 行` 扩测到 `512`、`1024` 线程和 **`float4` 向量化**（每线程一次算 4 个数）：
+   - `512` 线程/块（`65,536` 块）：冲破分派瓶颈，耗时降到 **`354.1 µs`（`1137 GB/s`）**；继续加大到 `1024` 线程反而略慢（`386.2 µs`）；
+   - **`float4` + `256` 线程/块**（`32,768` 块）：Block 数再砍 4 倍且合并成 128-bit 宽指令，耗时直接打到 **`305.0 µs`（`1320 GB/s`）**——比最初的 `64` 线程标量版快了 **6.6 倍**，真正跑满显存带宽！
 
 :::
 
@@ -156,28 +132,49 @@ BW100（`gfx936`，64 CU，Wave64），DTK 26.04，DCC 25.10。2026-12-14 独立
 
 :::
 
+## 4. 动手实战 · 在 BW100 上跑通第一个 HIP 程序 {#动手运行}
+
+<span id="一次-launch-怎么结束"></span>
+
+现在把前面学到的分组和启动流程亲手跑一遍。CPU 端驱动一次 DCU 计算只需要四步：**拷贝输入到显存（`hipMemcpy`）→ 启动 Kernel（`hipLaunchKernelGGL`）→ DCU 分派到 CU 执行 → 等待完成（`hipDeviceSynchronize`）并拷回校验**。
+
+```cpp
+// dim3(4) 是 Block 数，dim3(256) 是每块线程数；中间两个 0 为动态 LDS 字节数与默认 stream
+hipLaunchKernelGGL(tutorial_add, dim3(4), dim3(256), 0, 0,
+                   device_a, device_b, device_c, 1000);
+```
+
+登录已加载 DTK 环境的实验机，编译并运行 1000 元素示例。`-save-temps` 会保留设备端 `.s` 汇编文件，下一节直接用它追踪边界掩码与访存指令。[实验环境检查](../labs/lab-setup.md)
+
+```bash
+git clone https://github.com/mantuoluozk/dcu-microarch-guide.git
+cd dcu-microarch-guide/experiments
+hipcc -O3 -std=c++17 --offload-arch=gfx936 -save-temps vector_add_tutorial.hip -o tutorial_add
+./tutorial_add
+```
+
+BW100 实机输出：
+
+```text
+BW100 gfx936:sramecc+:xnack- | 4 blocks x 256 threads | wave size 64 | 1000 outputs verified, 24 untouched
+```
+
+`1000 outputs verified` 表示前 1000 个加法结果全部正确，`24 untouched` 证明末尾预留的 24 个越界位置保持原值 `-1` 未被误写。如果你想顺手复现第 3 节的 Block 大小耗时对照，在同一目录下运行：
+
+```bash
+hipcc -O3 -std=c++17 --offload-arch=gfx936 tutorial_add_blocks.hip -o add_blocks
+./add_blocks > add-blocks.csv
+```
+
+### 带注释的完整 HIP 示例（`vector_add_tutorial.hip`）
+
+<<< ../../experiments/vector_add_tutorial.hip{cpp}
+
 ::: details 查看 Block 大小对照源码（`tutorial_add_blocks.hip`）
 
 <<< ../../experiments/tutorial_add_blocks.hip{cpp}
 
 :::
-
-## 4. 全景视角：PyTorch 一行代码怎么落到 DCU 硬件上 {#_1-2-dcu-的物理硬件组织}
-
-平时写大模型代码时，你通常只写 `out = x + y`，并不会手写 `hipLaunchKernelGGL`。把上面所有环节拼成一张纵向链路图，就能看清框架代码是怎么一路穿透到 DCU 芯片的：
-
-```text
-PyTorch / vLLM / SGLang（一行 out = x + y 或 torch.matmul）
-  ↓  选择算子库（rocBLAS / lightop）或编译器（Triton：TTIR → TTGIR → LLVM IR）
-设备端 ISA 机器指令（hipcc -save-temps 可导出人可读的 .s 汇编）
-  ↓  HIP / DTK / HSA 运行时把派发参数打包成 AQL 包，敲响 doorbell 通知硬件
-命令处理器（Command Processor, CP）接收任务并把 Block 分派到各 CU
-  ├─ 64 个 CU：Wave64 调度、SALU/VALU/MMAC 执行、SGPR/VGPR、LDS、L1 缓存
-  ├─ 片上互连与全卡共享 L2 缓存（BW100 为 8 MiB）
-  └─ 显存控制器与 HBM 高带宽显存（BW100 为 64 GiB）
-```
-
-要确认模型里某行代码实际派发了哪些 Kernel、跑了多少微秒，后续可以用第二部分的 [Profiling 工具链](../profiling/01-toolchain-overview.md) 直接抓包核对。
 
 ## 5. 思考题 {#_5-思考题}
 

@@ -5,6 +5,7 @@ defineProps<{
     | 'divergence'
     | 'compute'
     | 'memory'
+    | 'chip-memory'
     | 'pyramid'
     | 'swizzle'
     | 'pipeline'
@@ -102,6 +103,69 @@ defineProps<{
       </div>
     </div>
     <figcaption>Lane-divergent 分支串行化示意（实机如分支体极短，编译器可能用 v_cndmask 谓词化替代跳转）。</figcaption>
+  </figure>
+
+  <figure v-else-if="kind === 'chip-memory'" class="microarch-figure">
+    <div class="chip-onchip">
+      <div class="chip-badge">芯片内部（片上 On-Chip）· BW100（gfx936）</div>
+      <div class="chip-cu-row">
+        <div class="cu-detail">
+          <div class="cu-header"><strong>CU 0</strong><span>展开内部存储布局</span></div>
+          <div class="cu-simd-box">
+            <strong>4 组 SIMD 执行单元 + 寄存器池</strong>
+            <div class="cu-simd-grid">
+              <span>SIMD 0<small>192 KiB VGPR</small></span>
+              <span>SIMD 1<small>192 KiB VGPR</small></span>
+              <span>SIMD 2<small>192 KiB VGPR</small></span>
+              <span>SIMD 3<small>192 KiB VGPR</small></span>
+            </div>
+            <p class="cu-sub">每个 wave 绑定 1 组 SIMD；另有 SGPR（全波共用，≤100/wave）</p>
+          </div>
+          <div class="cu-mem-split">
+            <div class="cu-lds-box">
+              <div class="box-title"><strong>LDS · 64 KiB</strong><span class="tag-lds">按 Block 切隔间</span></div>
+              <div class="lds-rooms">
+                <div class="lds-room">
+                  <strong>Block A 隔间</strong>
+                  <span>例如 32 KiB · 块内可读可写</span>
+                </div>
+                <div class="lds-wall" aria-hidden="true">隔离</div>
+                <div class="lds-room">
+                  <strong>Block B 隔间</strong>
+                  <span>例如 32 KiB · 彼此不可见</span>
+                </div>
+              </div>
+              <p class="cu-sub">同 CU 驻留的所有 Block 申请总和 ≤ 64 KiB</p>
+            </div>
+            <div class="cu-l1-box">
+              <div class="box-title"><strong>L1 缓存</strong><span class="tag-l1">全 CU 共用池</span></div>
+              <ul class="l1-list">
+                <li><strong>向量 L1 数据 · 32 KiB</strong><span>服务 global_load</span></li>
+                <li><strong>标量 L1 数据 · 16 KiB</strong><span>服务 s_load</span></li>
+                <li><strong>L1 指令缓存 · 32 KiB</strong><span>存放机器指令</span></li>
+              </ul>
+              <p class="cu-sub">同 CU 内 Block A / B 共用，无隔间（硬件自动管理）</p>
+            </div>
+          </div>
+        </div>
+        <div class="cu-siblings">
+          <strong>CU 1 ~ CU 63</strong>
+          <p>其余 63 个 CU 结构相同</p>
+          <p class="cu-sub">每个 CU 各自独享一套 64 KiB LDS 与 L1 缓存（因此驱动共报 64 条 L1）</p>
+        </div>
+      </div>
+      <div class="chip-bus">▼ 片上互连网络（Crossbar · 64 个 CU 统一汇聚） ▼</div>
+      <div class="chip-l2">
+        <strong>L2 共享缓存 · 8 MiB（全卡仅 1 块）</strong>
+        <span>64 个 CU 共同读写；L1 未命中或不同 CU 间交换数据均经此中转</span>
+      </div>
+    </div>
+    <div class="chip-bus">▼ 显存控制器（离开芯片核心） ▼</div>
+    <div class="chip-hbm">
+      <strong>HBM 高带宽显存 · 64 GiB（片外 Off-Chip）</strong>
+      <span>存放全部模型权重、激活与全局数组；距离最远、容量最大</span>
+    </div>
+    <figcaption>BW100（gfx936）片上与片外存储物理位置示意：LDS 与 L1 位于每个 CU 内部，L2 位于所有 CU 外侧共享，HBM 位于芯片外围。</figcaption>
   </figure>
 
   <figure v-else-if="kind === 'pyramid'" class="microarch-figure">
@@ -528,6 +592,223 @@ figcaption {
   border-radius: 4px;
   border: 1px solid transparent;
   font-weight: 600;
+}
+
+/* Detailed chip memory floorplan */
+.chip-onchip {
+  padding: .85rem;
+  border: 1.5px solid var(--vp-c-brand-1);
+  border-radius: .65rem;
+  background: var(--vp-c-bg-soft);
+  display: grid;
+  gap: .6rem;
+}
+.chip-badge {
+  font-size: .78rem;
+  font-weight: 700;
+  color: var(--vp-c-brand-1);
+  letter-spacing: .02em;
+}
+.chip-cu-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3.2fr) minmax(0, 1fr);
+  gap: .6rem;
+  align-items: stretch;
+}
+.cu-detail {
+  padding: .7rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: .5rem;
+  background: var(--vp-c-bg);
+  display: grid;
+  gap: .55rem;
+}
+.cu-header {
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+  font-size: .85rem;
+}
+.cu-header span {
+  font-size: .74rem;
+  color: var(--vp-c-text-2);
+}
+.cu-simd-box {
+  padding: .5rem .6rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: .45rem;
+  background: var(--vp-c-bg-soft);
+  font-size: .78rem;
+}
+.cu-simd-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .35rem;
+  margin: .35rem 0 .25rem;
+}
+.cu-simd-grid span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: .3rem .25rem;
+  border-radius: .35rem;
+  background: var(--vp-c-brand-soft);
+  border: 1px solid var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+  font-size: .73rem;
+}
+.cu-simd-grid small {
+  font-weight: 400;
+  font-size: .66rem;
+  opacity: .9;
+}
+.cu-mem-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+.cu-lds-box, .cu-l1-box {
+  padding: .55rem .6rem;
+  border-radius: .45rem;
+  background: var(--vp-c-bg-soft);
+  display: grid;
+  gap: .35rem;
+  align-content: start;
+}
+.cu-lds-box { border: 1.5px solid #0f766e; }
+.cu-l1-box { border: 1.5px solid #2563eb; }
+.box-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+  flex-wrap: wrap;
+  font-size: .8rem;
+}
+.tag-lds, .tag-l1 {
+  font-size: .68rem;
+  font-weight: 600;
+  padding: .08rem .4rem;
+  border-radius: 999px;
+}
+.tag-lds { background: rgba(15, 118, 110, 0.14); color: #0f766e; }
+.tag-l1 { background: rgba(37, 99, 235, 0.14); color: #1d4ed8; }
+.lds-rooms {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: .3rem;
+  align-items: stretch;
+}
+.lds-room {
+  padding: .38rem .4rem;
+  border-radius: .35rem;
+  background: var(--vp-c-bg);
+  border: 1px solid rgba(15, 118, 110, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: .1rem;
+  font-size: .73rem;
+}
+.lds-room span {
+  font-size: .68rem;
+  color: var(--vp-c-text-2);
+}
+.lds-wall {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 .2rem;
+  font-size: .66rem;
+  font-weight: 600;
+  color: #b45309;
+  border-left: 1.5px dashed #d97706;
+  border-right: 1.5px dashed #d97706;
+}
+.l1-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .28rem;
+}
+.l1-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .4rem;
+  padding: .28rem .45rem;
+  border-radius: .35rem;
+  background: var(--vp-c-bg);
+  border: 1px solid var(--vp-c-divider);
+  font-size: .73rem;
+}
+.l1-list li span {
+  font-size: .68rem;
+  color: var(--vp-c-text-2);
+}
+.cu-siblings {
+  padding: .7rem .65rem;
+  border: 1.5px dashed var(--vp-c-divider);
+  border-radius: .5rem;
+  background: var(--vp-c-bg);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  gap: .35rem;
+  font-size: .82rem;
+}
+.cu-siblings p { margin: 0; }
+.cu-sub {
+  margin: 0;
+  font-size: .71rem;
+  color: var(--vp-c-text-2);
+  line-height: 1.45;
+}
+.chip-bus {
+  text-align: center;
+  font-size: .74rem;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+}
+.chip-l2, .chip-hbm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: .15rem;
+  padding: .6rem .8rem;
+  border-radius: .5rem;
+  font-size: .82rem;
+}
+.chip-l2 {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1.5px solid #d97706;
+}
+.chip-hbm {
+  background: var(--vp-c-bg-soft);
+  border: 1.5px solid var(--vp-c-divider);
+}
+.chip-l2 span, .chip-hbm span {
+  font-size: .74rem;
+  color: var(--vp-c-text-2);
+}
+
+:global(.dark) .cu-lds-box { border-color: #2dd4bf; }
+:global(.dark) .cu-l1-box { border-color: #60a5fa; }
+:global(.dark) .tag-lds { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
+:global(.dark) .tag-l1 { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+:global(.dark) .lds-wall { color: #fcd34d; border-color: #fbbf24; }
+:global(.dark) .chip-l2 { background: rgba(245, 158, 11, 0.16); border-color: #fbbf24; }
+
+@media (max-width: 767px) {
+  .chip-cu-row, .cu-mem-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cu-simd-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 639px) {

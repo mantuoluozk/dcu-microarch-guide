@@ -18,9 +18,9 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 - **CU** 计算单元。它为 Block 分配资源，安排各个 wave 执行。
 - **SIMD** CU 内部的向量执行单元，一个 CU 通常包含 **4 组**独立的 SIMD。
-- **寄存器** 指令存放输入和结果的地方。
-- **ALU** 算术逻辑单元，负责加法、比较等运算。
-- **执行掩码** 一组 64 位开关，每一位决定对应的 lane 是否参与当前向量指令。
+- **寄存器** 指令存放输入和结果的地方，离计算单元最近、读写最快。
+- **ALU** 算术逻辑单元，负责加减乘除、比较等运算。
+- **执行掩码** 给 wave 里 64 个线程每人配的“开关”，决定这一拍谁干活、谁原地待命。
 
 :::
 
@@ -32,9 +32,11 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 - 同一个 Block 里的 4 个 wave 会被轮流分到这 4 组 SIMD 上，并在整个生命周期里**绑定在所分配的 SIMD 上执行**，各自从该 SIMD 对应的寄存器池划拨空间；
 - 如果一个 Block 只有 64 线程（仅 1 个 wave），它最多只能占满 1 组 SIMD，必须靠硬件同时塞进更多 Block 才能喂饱整个 CU。
 
-::: info 补充：为什么 Wave 是 64 宽，而物理 SIMD 宽度可以是 16？
+::: info 一句话看懂：为什么 Wave 是 64 宽，而单组 SIMD 物理宽度可以是 16？
 
-以 [HIP 文档中的 GCN 结构](https://rocm.docs.amd.com/projects/HIP/en/docs-6.3.3/understand/hardware_implementation.html) 为例，1 个 CU 的 4 组 SIMD 每组物理宽度可以是 16，一条覆盖 64 个逻辑 lane 的普通向量指令会分 4 拍送过物理流水线。也就是说，**逻辑宽度（Wave64）和单拍物理执行宽度可以不同**，看具体芯片性能时要分别核对逻辑宽度、单条指令延迟与整卡稳态吞吐。
+把一个 Wave64 想成 **64 个人排成一队过安检**，物理宽度 16 就是 **16 个并排的安检通道**：
+- 硬件发一条指令让这 64 个人一起做加法，并不是瞬间 64 个人挤在一起过，而是 **每 1 个时钟周期放 16 个人通过，连续 4 个周期刚好全员过完**（`16 × 4 = 64`）。
+- 所以“逻辑上 64 个线程绑成一组（Wave64）”和“硬件里每组 SIMD 并排摆 16 套算术电路（物理宽度 16）”并不矛盾。[HIP 硬件实现参考](https://rocm.docs.amd.com/projects/HIP/en/docs-6.3.3/understand/hardware_implementation.html)
 
 :::
 
@@ -49,7 +51,10 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 | **SGPR**（标量通用寄存器） | 整个 wave 共用一份 | 大家统一的数组基地址、循环计数 |
 | **VGPR**（向量通用寄存器） | 64 个 lane 各自独立存一份 | 每个线程的下标、读到的 `a[i]` / `b[i]` 和结果 |
 
-看汇编里的 `v4` 时，要习惯多问一句“现在看的是哪个 lane？”——同一个 VGPR 编号下，64 个 lane 各自存着自己的 32 位值。
+**VGPR 每个位置都是固定 32 位吗？** 是的——硬件上每个 VGPR 槽位固定为 **32 位（4 字节）**，同一编号（例如 `v4`）下 64 个 lane 各有自己的 32 位空间。遇到不同长度的数据类型，编译器按固定规则组合使用：
+- **正好 32 位**（`float` / `int`）：1 个数刚好占 **1 个** VGPR（如 `v4`）；
+- **大于 32 位**（`double` 或 64 位内存地址）：连续借 **2 个** VGPR 拼起来（汇编里写作 `v[2:3]`）；
+- **小于 32 位**（`FP16` / `BF16` 占 16 位，`INT8` 占 8 位）：可以把多个数**打包塞进 1 个** VGPR（例如 1 个 VGPR 装 2 个 `FP16`，到 [1.5 MMAC](mmac.md#vgpr-packing) 会直接见到）。
 
 数据有了落脚点，再看 CU 内部四条主要执行路径：
 
@@ -64,9 +69,11 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 <MicroarchDiagram kind="compute" />
 
-::: tip 对着图记一条实战铁律：VALU 上浮点与整数几乎不能“重叠隐藏”
+::: tip 对着图记一条避坑直觉：VALU 算小数和算整数要“排同一条队”
 
-不少人会默认：循环里的整数索引计算（`IMAD` / `IADD`）可以藏在浮点 `FMA` 的执行空隙里“白嫖”。但在 **BW100（`gfx936`）** 上实测 `8× FP32 FMA`（`2.339 ms`）与 `8× INT32 IMAD`（`3.298 ms`）混跑，实测耗时 **`5.587 ms`**——相当于 **99.1% 完全串行**（`FMA + IADD` 也达 **98.1% 串行**）。因此写热循环时，尽量把整个 wave 相同的公共地址计算交给图里的另一条路（**SALU / SGPR**），不要指望 VALU 自动把整数开销藏起来。
+写循环算 `c[i] = a[i] + b[i]` 时，每个线程既要做**小数运算**（浮点加/乘），又要做**整数运算**（算数组下标 `i = row * width + col`）。不少人以为芯片里有两套独立算盘，算小数的同时能顺手把整数下标也算了、互不耽误。
+
+但在 **BW100（`gfx936`）** 上实测把“纯浮点乘加”和“纯整数乘加”混在一起跑，总耗时相当于两者直接相加的 **99.1%**——也就是说它们共用同一条 VALU 跑道，**几乎完全排队串行，没法互相藏住耗时**！因此写循环时，尽量别在最内层给每个线程反复算复杂整数下标；如果所有线程的偏移量都相同，尽量交给图里的另一条独立跑道（**SALU / SGPR**）来算。
 
 :::
 
@@ -84,27 +91,37 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 任意一维 Block 都可以用整除和取余定位：`wave_id = threadIdx.x / warpSize`，`lane_id = threadIdx.x % warpSize`。例如 `231 = 3 × 64 + 39`，所以块内线程 231 属于 Wave 3 的 Lane 39。
 
-## 4. 执行掩码（EXEC）与分支发散 {#一个-wave-怎么执行}
+## 4. 同一个 Wave 里遇到 `if / else` 怎么办？ {#一个-wave-怎么执行}
 
-在 1000 个元素的最后一个 wave 里，Lane 0–39 满足 `i < 1000`，Lane 40–63 已经越界。同一个 wave 共用一条指令流，怎么做到只让前 40 个 lane 读写数组？答案是**执行掩码（EXEC）**。
+先想一个直观问题：一个 Wave64 的 64 个线程**共用同一条指令流**，就像 64 个士兵只能听同一个教官喊口令。现在遇到 `if (i < 1000)`，前 40 个人通过了，后 24 个人越界了——**教官没法同时喊两个口令，怎么做到只让前 40 个人读写数组、后 24 个人不动手？**
 
-**动手试一试：** 把掩码想成一排 64 个开关，每个 lane 对应一位。先选「检查前」，再选「i < 1000」，在 Lane 39 和 40 之间切换，找出第一个被关掉的开关。
+硬件的办法非常巧妙：**给这 64 个人每人发一个“干活开关”**。
+- 开关打开（`1`）的 lane 正常执行加载、加法和写回；
+- 开关关上（`0`）的 lane 原地待命，**不改寄存器，也不写显存**。
+
+**动手试一试：** 下面这排格子就是 64 个 lane 的开关。先点「检查前」，再点「i < 1000」，在 Lane 39 和 40 之间切换，看看开关是在哪一位被关掉的。
 
 <WavePractice mode="mask" />
 
-| 寄存器 / 状态位 | 作用 |
-|---|---|
-| **EXEC**（Execution Mask） | 64 位执行掩码，决定当前哪些 lane 真正参与向量执行 |
-| **VCC**（Vector Condition Code） | 保存向量比较（如 `v_cmp_gt_i32`）产生的逐 lane 真假结果 |
-| **SCC**（Scalar Condition Code） | 保存标量比较结果，用于整个 wave 一致时的标量跳转 |
+### 如果同时有 `if` 和 `else`：为什么会变慢？（分支发散）
 
-在 BW100 上，编译器先用向量比较把逐 lane 结果写进 `VCC`，再用 `s_and_saveexec_b64` 备份旧 `EXEC` 并关掉未通过的 lane。
+- 如果代码只有 `if` 没有 `else`（比如边界检查），关掉后 24 个开关跑一遍就结束了，不会多跑一轮；
+- 但如果同时写了较重的 `if { A } else { B }`，而且同一个 wave 里有人走 A、有人走 B，硬件只能**分两轮串行跑完**：先关掉走 B 的人跑完 A，再把开关反过来、关掉走 A 的人跑完 B，最后把开关恢复原状。
 
-如果代码里同时有较重的 `if` 和 `else` 两条分支（比如按奇偶拆开算），同一个 wave 没法同时跳往两个地址，硬件只能**先把 `else` 的 lane 关掉跑完 `if`，再翻转 `EXEC` 关掉 `if` 的 lane 跑 `else`**，最后恢复原掩码——这就是**分支发散（Branch Divergence）**：
+这种“同一 wave 里分成多路、被迫轮流干活”的现象，就叫**分支发散（Branch Divergence）**：
 
 <MicroarchDiagram kind="divergence" />
 
-如果条件对整个 wave 的 64 个 lane 完全一致（Wave-uniform），编译器可以直接生成走 `SCC` 的标量跳转跳过另一支；分支很短时，也可能两路都算再用 `v_cndmask_b32` 选值。
+当然，如果整个 wave 的 64 个线程判断结果完全一样（全都走 `if` 或全都走 `else`），硬件就可以直接跳过没人走的那一半，完全没有浪费。
+
+::: info 认识三个汇编缩写（下一节看 `.s` 会见到）
+
+硬件用来管理上面这套“开关”的三个专用状态寄存器，在汇编里分别叫：
+- **`EXEC`**（Execution Mask）：64 位总开关，决定此刻哪几个 lane 真正干活；
+- **`VCC`**（Vector Condition Code）：保存逐 lane 比较（比如 `i < 1000`）算出来的 64 位真假结果；
+- **`SCC`**（Scalar Condition Code）：保存标量比较结果，整个 wave 步调一致时用它直接跳转。
+
+:::
 
 ### 回到开头的问题：边界检查值得删吗？
 
@@ -112,9 +129,9 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 - 像 `if (i < count)` 这种只有单侧分支、且绝大多数 wave 全员通过的边界检查，代价微乎其微，**千万不要为了省这几条比较指令去冒越界读写风险**；
 - 真正伤性能的是**同一个 Wave64 内部的重型多路发散**：在 BW100 上实测同一段计算按奇偶拆成 **2 路发散**慢 **1.24×**，拆成 **4 路发散**慢 **2.34×**，拆成 **64 路发散**直接慢 **2.83×**（也可对照 [E03 分支实验](../labs/lab03-branch-divergence.md) 查看不同写法生成的汇编差异）。优化原则是尽量让同一个 wave 的 64 个线程走同一条路径。
 
-## 5. 动手实战 · 在汇编里亲眼找到执行掩码
+## 5. 动手实战 · 在汇编里亲眼找到这排开关
 
-先按 [1.1 动手实战](../01-overview/software-stack.md#动手运行) 编译 `vector_add_tutorial.hip`（带 `-save-temps`）。在 `experiments/` 目录下筛选 BW100 生成的 `.s` 汇编，先找 `global_store`，再往前看产生比较和更新掩码的两条指令：
+先按 [1.1 动手实战](../01-overview/software-stack.md#动手运行) 编译 `vector_add_tutorial.hip`（带 `-save-temps`）。在 `experiments/` 目录下筛选 BW100 生成的 `.s` 汇编，先找 `global_store`，再往前看产生比较和更新开关的两条指令：
 
 ```bash
 grep -nE 'v_cmp|saveexec|global_load|global_store' *tutorial*-hip-amdgcn-*-gfx936.s
@@ -125,7 +142,7 @@ v_cmp_gt_i32_e32   vcc, s1, v0
 s_and_saveexec_b64 s[0:1], vcc
 ```
 
-这一对指令正好对应 `count > i`：先逐 lane 比较写入 `VCC`，再和原 `EXEC` 取交集。对最后一个 wave（索引 960–1023），`EXEC` 低 40 位保留、高 24 位清零，后面的 `global_load` 与 `global_store` 只对前 40 个 lane 生效，完美解释了 1.1 终端输出的 `24 untouched`。
+这两行正好对应上面刚讲的开关流程：第一行逐 lane 比较 `count > i` 并把结果放进 `VCC`；第二行把旧 `EXEC` 备份好，再把 `VCC` 和原 `EXEC` 取交集。对最后一个 wave（索引 960–1023），`EXEC` 低 40 位保持打开、高 24 位被关掉，后面的 `global_load` 与 `global_store` 只对前 40 个 lane 生效，完美解释了 1.1 终端输出的 `24 untouched`。
 
 ## 6. 思考题
 

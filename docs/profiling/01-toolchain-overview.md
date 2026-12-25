@@ -100,3 +100,5 @@ $ ./01_device_info_and_isa
   Core Clock Rate            : 1300.00 MHz
   Theoretical Peak HBM BW*   : 1843.2 GB/s (DDR approx)
 ```
+
+> **口径注记**：运行时属性报告的 `Max Waves/CU = 40` 为硬件标称上限；在 BW100（`gfx936`，DTK 26.04.1）上，HIP Occupancy API 与硬件 `hw_id` 实测驻留上限均封顶在 **`32 wave/CU`（`2048 线程/CU`）**，建模与调优统一按 32 wave/CU 核算（详见 [1.4 驻留口径](../04-scheduling/occupancy-and-roofline.md) 与 [BW100 基线档案](../baselines/bw100-gfx936.md)）。

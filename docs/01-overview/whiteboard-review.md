@@ -8,98 +8,109 @@ import PartOneReview from "../.vitepress/theme/PartOneReview.vue"
 import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 </script>
 
-# 1.6 · 三分钟白板复述
+# 1.6 · 三分钟白板复述与双算子自检
 
-**同事准备把残差加法统一改成每块 64 个线程，你会怎样评审这次改动？** 他的理由是，处理一行 4096 个元素时，这样分组就有机会让 64 个 CU 都参与。这个推理里，哪些部分能直接算出来，哪些还需要测试？
+学完第一部分后，检验是否真正掌握 DCU 微架构的标准只有一个：**拿到任何一个大模型推理算子或一段优化 PR，能否在三分钟内按“任务怎么分 → 数据怎么走 → 等待怎么藏 → 瓶颈怎么判”四个步骤把硬件执行过程讲清楚，并给出下一步验证实验。**
 
-给自己三分钟。先画出线程怎样分工，再画出数据经过的路径，最后结合两种输入规模的实测结果给出建议。可以对照下方的参考图讲，也可以先收起图，画完再核对。讲完以后，再把这套方法用到矩阵乘法和独立加载链上。
+先拿一个具体评审场景自测：**同事准备把残差加法统一改成每块 64 个线程，理由是处理 1 行 4096 元素时能让 64 个 CU 全参与。你会怎么评审这次改动？** 讲完后再把同一套四步框架直接套到 **`Fused Add + RMSNorm`** 与 **`Tiled FP16 GEMM`** 上核对。
 
-::: info 先认识这几个词
+::: info 四步复述框架
 
-- **任务划分** 从一个数组下标找到负责它的线程、wave 和 Block。
-- **数据路径** 跟踪输入从哪里来，在哪里计算，结果写到哪里。
-- **延迟隐藏** 指出等数据时，还有哪些指令可以先做。
-- **性能瓶颈** 当前最限制速度的因素。用对照实验验证你的判断。
+- **任务划分**：从张量形状和元素下标定位负责它的线程、Wave64、Block 和 CU 分布。
+- **数据路径**：追踪输入从 HBM 经 L2/L1 或 LDS 进入寄存器、完成计算再写回的完整路径与同步点。
+- **延迟隐藏**：定位长延迟等待出现在哪一拍，说明 TLP（多波切换）与 ILP（波内独立链/双缓冲）各起了什么作用。
+- **性能瓶颈与验证**：按 Roofline 与实测红线锁定第一怀疑对象，并设计最小单变量对照实验。
 
 :::
 
 ## 1. 任务怎么分 {#任务怎么分}
 
-**第 1 分钟。** 画出处理一行 4096 个元素时的两种分组。每块 256 个线程和 64 个线程分别对应多少个 Block？总共有多少个 wave？再换成 1000 个元素，画出每块 256 个线程时，最后一个 wave 的边界。
+**第 1 分钟。** 写出处理 1 行 4096 元素时的两种分组：每块 256 线程与每块 64 线程分别产生多少个 Block、总计多少个 wave？再换成 1000 元素（每块 256 线程），标出最后一个 wave 的 `EXEC` 有效边界。
 
 <details open class="details custom-block">
 <summary>参考图 · 线程分组与边界检查</summary>
 
-4096 个元素可以分成 16 个 Block，每块 4 个 wave，也可以分成 64 个 Block，每块 1 个 wave。两者总共都是 64 个 wave。前者同时最多分给 16 个 CU，后者最多分给 64 个 CU。下面再核对 1000 个元素的边界。
+4096 个元素按每块 256 线程分为 16 个 Block（每块 4 wave），按每块 64 线程分为 64 个 Block（每块 1 wave），总 wave 数均为 64。前者最多占 16 个 CU，后者最多占 64 个 CU；但当规模扩大到 128 行或 8192 行时，64 线程方案会把 Block 总数放大 4 倍，触发 ~3.86 ns/块的派发上限。下面核对 1000 元素的末尾边界：
 
 <MicroarchDiagram kind="mapping" />
 
-4 个 Block，每 Block 256 个线程。在 BW100 上每 Block 有 4 个 wave，一个 Block 的 wave 在同一个 CU 上执行。最后一个 wave 的全局索引是 960–1023，前 **40 个 lane** 对应有效数据。`999 − 960 = 39`，所以 Lane 39 负责最后一个结果，Lane 40 被边界检查挡住。[回到 1.1](software-stack.md)
+4 个 Block × 256 线程 = 1024 线程，每 Block 含 4 个 Wave64。最后一个 wave 对应全局下标 `960 ~ 1023`，通过 `v_cmp_gt_i32_e32` 与 `s_and_saveexec_b64` 仅开启前 **40 个 lane**（`Lane 0 ~ 39`，对应下标 `960 ~ 999`），`Lane 40 ~ 63` 被 `EXEC` 掩码屏蔽。[回到 1.1](software-stack.md) · [回到 1.2](../02-compute/cu-and-simt.md)
 
 </details>
 
 ## 2. 数据怎么走 {#数据怎么走}
 
-**第 2 分钟，先画数据。** 选 Block 0 中的线程 7，画出 `A[7]` 和 `B[7]` 到 `C[7]` 的路径。在图上标明 7、14 和 21 各出现在哪里。
+**第 2 分钟，先画数据路径。** 对比两类路径：① 残差加法中线程 7 读取 `a[7]`、`b[7]` 写回 `c[7]` 的直达路径；② `Fused Add + RMSNorm`（行规约走 Wave Shuffle + 极简 LDS）与 `Tiled FP16 GEMM`（A/B 分块进 LDS + Swizzle + 写回）的片上复用路径。
 
 <details open class="details custom-block">
-<summary>参考图 · 向量加法与分块运算的数据路径</summary>
+<summary>参考图 · 直达路径与片上 LDS 复用路径</summary>
 
 <MicroarchDiagram kind="memory" />
 
-在 1.3 的汇编里，线程 7 从 `v4` 读出 7，从 `v2` 读出 14。VALU 相加后把 21 写回 `v2`，存储指令再把它写到 `C[7]`。全局地址访问可能由缓存服务。分块协作时，同一个 Block 的线程可以用 LDS 交换数据。[回到 1.2](../02-compute/cu-and-simt.md) · [回到 1.3](../03-memory/memory-hierarchy.md)
+- **残差加法**：`global_load_dword` 将 `a[i]`、`b[i]` 读入 `v4`、`v2` → `s_waitcnt vmcnt(0)` → `v_add_f32_e32` → `global_store_dword` 写回 `c[i]`。
+- **`Fused Add + RMSNorm`**：`float4` 合并加载整行进 VGPR → 波内 `__shfl_down` 规约 → 每波 `lane 0` 写入 32 B LDS → 1 次 `__syncthreads()` 汇总 → 缩放后 1 次写回 HBM（E08 融合提速 `19.21×`）。
+- **`Tiled FP16 GEMM`**：HBM 合并加载 `A_tile / B_tile` 进 LDS（Padding 或 XOR Swizzle 消 32-bank 冲突）→ `__syncthreads()` → `ds_read_b128` 读入 VGPR → `v_mmac` 累加 → 写回全局内存。[回到 1.3](../03-memory/memory-hierarchy.md)
 
 </details>
 
 ## 3. 等待怎么藏 {#等待怎么藏}
 
-**接着画等待。** 在加载和加法之间留出一段空白。说出其他 wave 和 Wave A 本身分别可以做什么。
+**接着画等待窗口。** 在显存加载与算术消费之间标出延迟区间，说明 TLP（切换其他就绪 wave）与 ILP（同一 wave 内发射多条独立加载或更新多组独立 MMAC 累加器）分别如何填充空闲周期。
 
 <details open class="details custom-block">
-<summary>参考图 · 两种隐藏延迟的方式</summary>
+<summary>参考图 · TLP 与 ILP 两种延迟隐藏机制</summary>
 
 <MicroarchDiagram kind="latency" />
 
-如果另一个 wave 就绪，调度器可以让它发射，这是 TLP 带来的机会。同一 wave 有不依赖加载结果的指令，也可以先发射，这是 ILP 带来的机会。驻留上限来自资源约束，实际速度要看依赖、发射和内存路径。[回到 1.4](../04-scheduling/occupancy-and-roofline.md)
+驻留上限由 LDS（64 KiB/CU）、VGPR 物理堆（192 KiB/SIMD）、SGPR（100/wave）和槽位（BW100 实测封顶 32 wave/CU）四者取最小值决定。实际性能既受驻留上限（TLP）影响，也受波内独立链与双缓冲（ILP）影响，前提是严格守住 `scr == 0`（零寄存器溢出）与 32 KiB LDS 双缓冲台阶。[回到 1.4](../04-scheduling/occupancy-and-roofline.md)
 
 </details>
 
 ## 4. 瓶颈怎么判 {#瓶颈怎么判}
 
-**第 3 分钟，给出建议。** 翻出自己在 [1.1](software-stack.md#add-blocks) 测得的两组时间，分别回答「一次处理 1 行」和「一次处理 128 行」时是否值得改。解释时至少说出一个已经排除的原因，以及一项还需要补测的证据。
+**第 3 分钟，给出评审结论与双算子排查表。** 结合 [1.1](software-stack.md#add-blocks) 与 [1.4](../04-scheduling/occupancy-and-roofline.md#add-limits) 的实测数据，分别回答“1 行输入”和“128 行输入”是否应该改成 64 线程/块，并说明已经排除的假设和下一步需要补测的指标。
 
-::: details 一份可以在评审会上说清楚的回答
+::: details 可直接用于代码评审的回答
 
-我会先保留 256 线程的版本。BW100 上，单行输入的三种配置都在 3 µs 左右。128 行输入时，改为每块 64 线程，耗时从 9.616 µs 增至 33.172 µs，统一替换会让这组输入明显变慢。
+结论：**不建议统一改为每块 64 线程，优先保留 256 线程（且大张量场景应叠加 `float4` 向量化）。**
 
-两种配置都能整除输入长度，最后一个 wave 都是满的。[1.4 的查询](../04-scheduling/occupancy-and-roofline.md#add-limits)还表明，每 CU 最多驻留的 wave 数都是 32。下一步我会核对实际执行中的等待和访存情况，再看模型实际运行时哪种输入更常见。如果大部分请求都只有一行，还要确认单独优化这次加法对整步解码时间有多大影响。
+1. **实测依据**：BW100 上 1 行输入时 256 / 128 / 64 线程耗时都在 `2.93 ~ 2.99 µs`（卡在 Kernel 启动固定开销），改 64 线程无收益；128 行输入时 64 线程反而从 `9.616 µs` 慢到 `33.172 µs`（慢 `3.45×`），8192 行更是精确按 Block 数 `1 : 2 : 4` 慢到 `3.98×`。
+2. **已排除的假设**：[1.4 Occupancy API 查询](../04-scheduling/occupancy-and-roofline.md#add-limits)已证明 256 / 128 / 64 三种配置的每 CU 理论驻留上限都是 `32 wave/CU`，问题不是“CU 装不下”，而是碎 Block 触发了约 `3.86 ns/块` 的派发瓶颈。
+3. **下一步验证**：回到目标模型统计该算子实际出现的形状分布；若线上大量请求都是 1 行（Decode batch=1），应优先与相邻的 RMSNorm 融合或启用 HIP Graph，而不是单调 Block 大小。
 
 :::
 
-换成其他算子时，仍然可以从观察到的现象出发，选一个实验去检验自己的猜想。
+### 双算子四步核对速查表（大模型推理核心映射）
 
-::: details 查看排查思路
+| 核对维度 | 算子 A：`Fused Add + RMSNorm`（Memory-bound） | 算子 B：`Tiled FP16 GEMM`（Prefill 计算受限 / Decode 访存受限） |
+|---|---|---|
+| **1. 任务划分** | 1 Block 负责 1 行；Block 取 256/512 线程（64 倍数），避免小张量多 Kernel 启动 | 按 `(BM, BN)` 切输出块；防 64 CU 波量化（Decode 小 `M` 配合 Split-K）；大 `M` 用 `GROUP_M` 保 L2 |
+| **2. 数据路径** | 融合省中间 HBM 回写；合并访存 + `float4`；Wave Shuffle 规约 + 极简 LDS（32 B）+ 1 次 Barrier | HBM → LDS 复用（XOR Swizzle 消 32-bank 冲突）→ `ds_read_b128` → VGPR → `v_mmac`；双缓冲盯紧 32 KiB 悬崖 |
+| **3. 等待与资源** | VGPR 压力低，靠高驻留（TLP）与 `float4` 宽访存打满 1.37 TB/s 带宽 | 守住 `scr == 0`（VGPR ≤ 256）；宁可用较高 VGPR 换多组独立 MMAC 累加器（ILP），勿盲加 `__launch_bounds__` |
+| **4. 瓶颈判据** | 实测带宽是否逼近 `1.3 TB/s`；`.s` 中是否仅 1–2 次 `s_barrier` 且生成 `global_load_dwordx4` | 查 `.s` 确认 `v_mmac_*` 与 `scr=0`；查 PMC 核对 `SQ_WAIT_INST_LDS`、`SQ_LDS_BANK_CONFLICT` 与 `TCC_HIT` |
 
-| 观察 | 下一步怎样验证 |
+::: details 常见异常信号与实验定位入口
+
+| 观测到的异常现象 | 下一步验证手段 |
 |---|---|
-| 计算强度在经验拐点左侧 | 查相邻 lane 的地址和中间结果的读写量。用 [E01](../labs/lab01-memory-coalescing.md) 验证步长影响，用 [E08](../labs/lab06-triton-lightop-rmsnorm.md) 看融合效果。 |
-| 矩阵乘法在经验拐点右侧 | 检查是否生成 `v_mmac`，把 [E07 指令吞吐](../labs/lab09-mmac-builtin-and-valu.md) 与 [E09 完整算子计时](../labs/lab07-triton-gemm-vs-rocblas.md) 分开读。 |
-| LDS 等待多 | 核对冲突计数和 LDS 指令数，再像 [E02](../labs/lab02-lds-bank-conflict.md) 一样调整布局并计时。 |
-| 驻留上限低或有 Scratch 分配 | 看 Grid 是否足够大，检查 VGPR、LDS 和私有内存访问。`scr > 0` 时再查编译器溢出报告。[1.4 调度](../04-scheduling/occupancy-and-roofline.md) · [2.2 计数器](../profiling/02-hipprof-and-parser.md) |
+| 计算强度位于 Roofline 拐点左侧 | 检查合并度与中间张量读写次数：对照 [E01](../labs/lab01-memory-coalescing.md) 查跨步/向量化，对照 [E08](../labs/lab06-triton-lightop-rmsnorm.md) 做算子融合 |
+| 矩阵乘位于拐点右侧但算力远低于峰值 | 查 `.s` 是否生成 `v_mmac`，分开对照 [E07 指令峰值](../labs/lab09-mmac-builtin-and-valu.md) 与 [E09 完整 GEMM 计时/PMC](../labs/lab07-triton-gemm-vs-rocblas.md) |
+| `SQ_WAIT_INST_LDS` 或冲突计数偏高 | 核对 32-bank 布局，按 [E02](../labs/lab02-lds-bank-conflict.md) 改用 XOR Swizzle 或 Padding 后重新独立计时 |
+| `scr > 0` 或理论驻留骤降 | 查 `.vgpr_spill_count`、LDS 是否越过 32 KiB 台阶、是否误用 `__launch_bounds__`。[1.4 调度](../04-scheduling/occupancy-and-roofline.md) · [2.2 PMC](../profiling/02-hipprof-and-parser.md) |
 
 :::
 
-::: details 换成 MMAC 以后，一个输出由谁拿到？
+::: details MMAC 写回快速口算核对
 
-普通 FP16 指令下，`D[2,3]` 需要 A 的第 2 行和 B 的第 3 列。A 由 Lane 2、18、34、50 提供，B 由 Lane 3、19、35、51 提供。整个 wave 合作更新 256 个输出，Lane 50 拿到其中的 `D[2,3]`。用 [1.5 映射图](../02-compute/mmac.md#_2-一个-wave-怎样合起来算) 验算一次。
+BW100 普通 FP16 `16×16×16` 指令下，`D[2, 3]` 依赖 `A` 第 2 行（`Lane 2, 18, 34, 50`）与 `B` 第 3 列（`Lane 3, 19, 35, 51`），最终结果由 **Lane 50** 写回。可用 [1.5 映射图](../02-compute/mmac.md#_2-一个-wave-怎样合起来算) 核对。
 
 :::
 
-## 5. 动手实战 · 改 Block 大小，再向别人讲一遍
+## 5. 动手实战 · 改参数预测与 E04 综合判断
 
-回到 1.1 的向量加法，把每 Block 的线程数从 256 改成 128，元素总数从 1000 改为 1025。动手前先预测 Block 数、每个 Block 的 wave 数以及最后一个 Block 中两个 wave 各有多少有效 lane。
+### 练习 A：修改 Block 大小与越界尾波
 
-下面从仓库根目录运行。命令在临时目录构建，方便保留 1.1 的版本。
+回到 1.1 的向量加法，把每块线程数改为 `128`、元素总数改为 `1025`。运行前先手算 Block 数、每块 wave 数以及最后一个 Block 中两个 wave 各自的有效 lane 数：
 
 ```bash
 work=$(mktemp -d)
@@ -110,23 +121,22 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 "$work/vector_add_tutorial.hip" -o "$
 "$work/tutorial_add"
 ```
 
-下面是 BW100 实测输出。先核对 `blocks`、`threads` 和 `wave size`，再看最后两项和你手算的结果是否一致。
+BW100 实测输出：
 
 ```text
 BW100 gfx936:sramecc+:xnack- | 9 blocks x 128 threads | wave size 64 | 1025 outputs verified, 127 untouched
 ```
 
-试着用三句话复述结果。
+按三句话复述：
+1. **任务划分**：前 8 个 Block 覆盖 `0 ~ 1023`；第 9 个 Block 中，Wave 0 只有 `Lane 0`（下标 1024）有效，Wave 1 全部 64 个 lane 越界。
+2. **数据路径**：有效线程加载 `a[i]`、`b[i]` 进 VGPR 相加写回 `c[i]`，末尾 127 个位置保持初值未写。
+3. **等待隐藏**：驻留的其他就绪 wave 可在当前 wave 等待显存返回时发射；该程序用于验证映射正确性，性能需按大工作集独立计时。
 
-1. **任务怎么分。** 前 8 个 Block 正好覆盖 1024 个元素。第 9 个 Block 中，第一个 wave 只有 Lane 0 对应有效索引 1024，第二个 wave 的 64 个 lane 全部越界。
-2. **数据怎么走。** 有效线程加载自己的 A、B，等寄存器里的值就绪后做加法，把结果写到 C。共启动 9 × 128 = 1152 个线程，尾部 127 个位置保留原值。
-3. **等待怎么藏。** 另一个驻留且就绪的 wave 可能在当前 wave 等待时发射。这里的输出验证任务分组和计算结果，性能还要像 1.4 那样单独测量。
+### 练习 B：8 条加载链一定更快吗？ {#compare-chains}
 
-### 综合练习 · 8 条加载链一定更快吗？ {#compare-chains}
+同事在每 Block 预留 `48 KiB` LDS 时，把 2 条独立加载链改成 8 条发现明显变快，因此打算把另一个 `0 KiB` LDS 的版本也统一改成 8 条。**你需要补测哪一组才能给出严谨结论？**
 
-同事在每个 Block 预留 48 KiB LDS 时，把 2 条独立加载链改成 8 条，发现程序变快了。他想把另一个预留 0 KiB LDS 的版本也改成 8 条。**你需要补测哪一组，才能给出建议？**
-
-沿用 [1.4 的 E04 实验](../04-scheduling/occupancy-and-roofline.md#_3-动手实战-·-只改-lds-预留量)。每个线程总共读 64 个节点。先固定 LDS 预留量，只改链数，再换一档 LDS 重复比较。在同一张空闲卡上，从仓库根目录运行下面的命令。
+在仓库根目录用 [1.4 的 E04 实验](../04-scheduling/occupancy-and-roofline.md#_3-动手实战-·-只改-lds-预留量) 做 `2 × 2` 交叉对照：
 
 ```bash
 cd experiments
@@ -138,37 +148,35 @@ for lds in 48 0; do
 done
 ```
 
-先确认每行最后一列都是 `pass`。每组记下 `max_waves_per_CU`，将五次 `ms` 从小到大排列，取中间的数。每档 LDS 分别圈出耗时更短的一组，再展开参考。
-
 ::: details 对照 BW100 实测结果
 
 | 每 Block 预留 LDS | 每 CU 驻留上限 | 2 条链 | 8 条链 |
 |---|---:|---:|---:|
-| 48 KiB | 4 个 wave | 0.3170 ms | **0.2278 ms** |
-| 0 KiB | 32 个 wave | **0.0569 ms** | 0.0806 ms |
+| 48 KiB | 4 wave/CU | `0.3170 ms` | **`0.2278 ms`** |
+| 0 KiB | 32 wave/CU | **`0.0569 ms`** | `0.0806 ms` |
 
-**给同事的建议**　48 KiB 时可以用 8 条链。0 KiB 时先保留 2 条链，因为在这次对照中，改成 8 条后耗时从 0.0569 ms 增加到了 0.0806 ms。
+**评审建议**：`48 KiB` 低驻留场景采用 8 条链（TLP 不足，靠 ILP 补足）；`0 KiB` 高驻留场景保留 2 条链（32 wave/CU 的 TLP 已充分，盲目增至 8 条链反而抬高 VGPR 与发射压力导致变慢）。
 
-**下一步怎么测？** 如果目标是选出最快配置，再固定 0 KiB 补测 1 条和 4 条链。如果想解释为什么变慢，可以对照寄存器用量、循环中的指令和实际等待情况。这四个计时结果只能告诉我们哪组更快，不能单独确定原因。[E04 完整对照](../labs/lab04-occupancy-ilp.md)
+**下一步验证**：若需找 `0 KiB` 的全局最优解，补测 1 条与 4 条链；若需拆解 8 条链变慢的硬件原因，采集对应配置的 `arch_vgpr` 与 PMC 计数对比。[E04 完整对照](../labs/lab04-occupancy-ilp.md)
 
 :::
 
 ## 6. 思考题
 
-现在改做一个 `16×16×16` 的矩阵乘加 tile。A、B 的数据先由一个 Block 写入 LDS，再由其中一个 wave 读取。相比向量加法，数据怎样多走了一步？什么时候用 Block 屏障，什么时候等待加载？最后哪条执行路径做乘加？
+对比 `Residual Add` 与 `Tiled FP16 GEMM`：在 GEMM 中，`A`、`B` 数据先由整个 Block 载入 LDS 再由各 wave 读入 VGPR 喂给 `v_mmac`。相比残差加法，数据多了哪一步中转？哪些同步点用 `__syncthreads()`，哪些用 `s_waitcnt`？最终走哪条计算路径？
 
 ::: details 查看答案
 
-从全局内存取来的片段先写到 **LDS**，同一 Block 的线程通过适当的 Block 屏障协调写入后的读取。读到寄存器的片段要满足指令依赖，才能被后续计算消费。各 lane 按目标指令布局提供 A、B 和累加片段，wave 走 **MMAC** 路径完成矩阵块的乘加，后续再按 Kernel 的输出布局写回。例子可对照 [1.3 同步](../03-memory/memory-hierarchy.md#区分三种等待) 和 [1.5 MMAC](../02-compute/mmac.md)。
+相比残差加法直达 VGPR，Tiled GEMM 多了 **全局内存 → LDS 暂存复用 → VGPR** 的中转层。数据写入 LDS 后、被块内其他 wave 读取前必须用 **`__syncthreads()`** 做 Block 级屏障同步；单个 wave 等待自己发出的显存或 LDS 加载到达 VGPR 使用 **`s_waitcnt vmcnt / lgkmcnt`**；最终由各 lane 按目标布局提供片段，经 **MMAC** 专用矩阵路径完成乘加。[对照 1.3 同步](../03-memory/memory-hierarchy.md#区分三种等待) · [对照 1.5 MMAC](../02-compute/mmac.md)
 
 :::
 
 ## 7. 五题自测
 
-每节一道题。选完可以查看原因，答错的题可以重新选择，也可以回到原节练习。
+每节一道题，选完可查看解析并跳转原节复核：
 
 <PartOneReview />
 
-编程模型和同步语义可参照 DTK 26.04《HIP C++ 编程指南》《HIP Runtime API 开发手册》。设备参数与指令测量见 [BW100 实测档案](../baselines/bw100-gfx936.md)，z100 的组织见 [架构参考](software-stack.md#_1-2-dcu-的物理硬件组织)。
+编程模型与同步语义参考 DTK 26.04《HIP C++ 编程指南》《HIP Runtime API 开发手册》，完整实测记录见 [BW100 基线档案](../baselines/bw100-gfx936.md)。如果你想直接把第一部分沉淀的硬约束交给 AI Agent 用来辅助编写与调优算子，可继续阅读 [面向 AI Agent 的微架构约束卡与诊断决策树](../05-modeling/auto-analysis.md)。
 
-[继续 · Profiling 工具与 ISA](../profiling/01-toolchain-overview.md) · [回到实验索引](../labs/index.md)
+[继续 · 第二部分：Profiling 工具链](../profiling/01-toolchain-overview.md) · [查看 Agent 微架构约束卡](../05-modeling/auto-analysis.md)

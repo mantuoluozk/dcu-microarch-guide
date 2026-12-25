@@ -1,147 +1,71 @@
-# 案例 2：大模型关键算子迁移与 Kernel 优化分析清单
+# 4.5 大模型关键算子映射、六步优化法与硬件反馈
 
-## 算子案例
+本页将全站沉淀的 DCU 微架构知识、Profiling 工具链与 [Agent 约束层](../05-modeling/auto-analysis.md) 汇总为一套面向大模型推理算子的标准分析清单，便于团队成员或 AI Agent 在遇到新算子时按同一流程推进。
 
-- [Triton GEMM 分配置计时与 PMC](../labs/lab07-triton-gemm-vs-rocblas.md)
-- [PyTorch、lightop 与 Triton 融合 RMSNorm](../labs/lab06-triton-lightop-rmsnorm.md)
-- [LSTM Persistent MMAC Kernel 拆解](lstm-persistent-kernel.md)
+## 相关实测案例
 
-## 八、把这些知识迁移到大模型关键算子
-
-掌握以上内容后，可以用同样的方法研究 GEMM、Attention、MoE 等算子。
-
-| 算子 | 重点硬件资源 | 典型性能问题 |
-|---|---|---|
-| GEMM | MMAC、VGPR、LDS、HBM | 矩阵指令利用率不足、Tile 不合理、资源压力过高 |
-| FlashAttention | MMAC、LDS、VGPR、特殊函数 | QKV 数据搬运、Softmax、计算访存重叠 |
-| PagedAttention | VMEM、Cache、HBM、Scheduler | KV 访问不规则、访存带宽或并行度不足 |
-| MoE Grouped GEMM | MMAC、Scheduler、VGPR | 小矩阵利用率不足、专家负载不均衡 |
-| RMSNorm | VALU、LDS、VMEM | Reduction、访存和同步开销 |
-| LSTM Persistent Kernel | MMAC、LDS、VGPR、Scheduler | Recurrent 计算、状态复用、资源驻留限制 |
-
-这些算子虽然计算公式不同，但底层优化思路有共通之处：
-
-**先分析执行资源和数据路径，再判断性能瓶颈，最后调整 Kernel 组织方式。**
+- [E08 · 融合 RMSNorm（PyTorch vs `lightop` vs Triton）](../labs/lab06-triton-lightop-rmsnorm.md)
+- [E09 · Triton GEMM 计时、ISA 与 PMC 消融](../labs/lab07-triton-gemm-vs-rocblas.md)
+- [4.4 · LSTM Persistent MMAC Kernel 拆解](lstm-persistent-kernel.md)
+- [面向 AI Agent 的微架构约束卡与诊断决策树](../05-modeling/auto-analysis.md)
 
 ---
 
-## 九、实际优化时应该怎样分析一个 Kernel？
+## 一、大模型推理关键算子 → DCU 硬件资源映射表
 
-建议将后续所有 Kernel 优化统一成以下分析流程。
-
-### 9.1 明确计算任务
-
-需要掌握：
-
-- Kernel 输入输出 Shape。
-- 数据类型。
-- 计算量。
-- 读写数据量。
-- Batch、Sequence Length 等业务参数。
-
-### 9.2 明确线程映射
-
-需要掌握：
-
-- Grid Size。
-- Block Size。
-- 每 Block Wavefront 数量。
-- 每 Wavefront 负责哪些数据。
-- 每个 Lane 负责哪些矩阵片段。
-
-### 9.3 明确资源使用
-
-需要掌握：
-
-- VGPR、SGPR 用量。
-- LDS 用量。
-- Occupancy。
-- 是否存在寄存器 Spill。
-- Workgroup 驻留数量。
-
-### 9.4 明确指令执行
-
-需要掌握：
-
-- 生成了哪些矩阵指令。
-- MMAC、VALU、LDS、VMEM 等指令的使用情况。
-- 是否存在长指令依赖链。
-- 计算与数据搬运是否有效重叠。
-
-### 9.5 明确性能瓶颈
-
-根据实际 Profiling 与 Microbenchmark，判断主要问题属于：
-
-- 计算吞吐不足。
-- 访存带宽不足。
-- 内存延迟。
-- 并行度不足。
-- 资源限制。
-- 指令依赖或调度停顿。
-- Kernel 启动与同步开销。
-
-### 9.6 优化与验证
-
-每次只调整少量变量，形成可对比实验。
-
-例如：
-
-- Block Size：64 / 128 / 256 / 512。
-- 不同矩阵 Tile。
-- 不同 LDS Layout。
-- 不同寄存器 Blocking。
-- Persistent 与非 Persistent。
-- 不同 Wavefront 任务映射。
-
-最终不仅记录性能提升，还需要解释性能变化的原因。
+| 算子类别 | 重点硬件资源 | 典型瓶颈与优先检查项 | 对应前置章节 |
+|---|---|---|---|
+| **Prefill GEMM** | MMAC、LDS、VGPR、L2 | 未生成 `v_mmac`、LDS Bank Conflict / 32 KiB 悬崖、双缓冲重叠不足、`GROUP_M` L2 命中低 | [1.3](../03-memory/memory-hierarchy.md) · [1.5](../02-compute/mmac.md) · [4.2](../llm-opt/02-gemm-and-moe.md) |
+| **Decode GEMM / 量化** | HBM、VMEM、VALU、调度器 | 小 `M` 退化为 Memory-bound、64 CU 波量化（需 Split-K）、W4A16 反量化占用 VALU 串行流水 | [1.2](../02-compute/cu-and-simt.md) · [1.4](../04-scheduling/occupancy-and-roofline.md) · [4.2](../llm-opt/02-gemm-and-moe.md) |
+| **MoE Grouped GEMM** | MMAC、调度器、SGPR/VGPR | 路由发散（需先按专家重排）、多专家多次 Launch 开销、小 `M_e` 负载不均 | [1.2](../02-compute/cu-and-simt.md) · [4.2](../llm-opt/02-gemm-and-moe.md) |
+| **FlashAttention (Prefill)** | MMAC、LDS、VGPR、SFU | Online Softmax 规约同步（改用 Wave Shuffle）、VGPR Spill（`scr > 0`）、双缓冲越 32 KiB | [1.3](../03-memory/memory-hierarchy.md) · [4.3](../llm-opt/03-attention-kvcache.md) |
+| **PagedAttention (Decode)** | HBM、VMEM、L2、调度器 | 非合并分页读取、小 Batch / GQA 铺不满 64 CU（需 Split-KV）、KV 带宽打不满 | [1.3](../03-memory/memory-hierarchy.md) · [4.3](../llm-opt/03-attention-kvcache.md) |
+| **RMSNorm / Residual / RoPE** | HBM、VMEM、Wave Shuffle | 多 Kernel 中间张量 HBM 往返与 ~3 µs Launch 开销（需算子融合 + HIP Graph）、纯 LDS 树同步过重 | [1.1](../01-overview/software-stack.md) · [1.3](../03-memory/memory-hierarchy.md) · [4.1](../llm-opt/01-framework-profiling.md) |
+| **TP AllReduce / EP All-to-All** | 卡间互联（RCCL）、Host 调度 | 通信与计算串行气泡、小消息延迟、未做通信与 Norm 融合 | [4.1](../llm-opt/01-framework-profiling.md) |
+| **LSTM Persistent Kernel** | MMAC、LDS、VGPR、调度器 | 循环态片上常驻、资源驻留上限与跨步同步 | [4.4](lstm-persistent-kernel.md) |
 
 ---
 
-## 十、需要从海光 DCU 研发侧进一步确认的问题
+## 二、Kernel 分析与优化六步法（人工与 Agent 共用）
 
-结合现有 z100 架构资料以及后续下一代 DCU 研究需求，建议重点确认：
+### 第 1 步：明确计算任务与 Roofline 区间
+记录算子的精确输入输出 Shape（区分 Prefill 与 Decode）、数据类型、理论 FLOPs、最少逻辑读写字节数与计算强度，对照 BW100 经验拐点（VALU FP32 `14.8 FLOPs/B`、MMAC FP16 `244 FLOPs/B`）确定属于 Memory-bound 还是 Compute-bound。
 
-| 研究方向 | 需要确认的具体信息 |
+### 第 2 步：明确线程映射与并行粒度
+检查 Grid Size、Block Size（必须为 `64` 倍数）、每块 wave 数、是否存在 64 CU 波量化尾波（例如 Block 总数略大于 64 倍数），以及单线程工作量是否过轻导致触发 `~3.86 ns/块` 派发瓶颈。
+
+### 第 3 步：核对 `.s` 静态资源与零溢出红线
+使用 `hipcc -save-temps` 或 Triton 导出 `.s` 汇编，优先检查：
+- `.vgpr_count`（硬上限 256，BW100 物理堆 `192 KiB/SIMD`）与 **`.vgpr_spill_count == 0`**；
+- `.sgpr_count`（硬上限 100，超限会溢出到 VGPR）；
+- 静态与动态 LDS 总量（是否逼近或越过 `32 KiB` 双块驻留悬崖）；
+- 实际驻留上限（BW100 软件栈封顶 `32 wave/CU`）。
+
+### 第 4 步：核对关键指令生成与访存模式
+在 `.s` 汇编中确认预期指令是否生效：计算密集型矩阵乘是否生成 `v_mmac_*`，访存密集型算子是否生成 128-bit `global_load_dwordx4` / `ds_read_b128`，行规约是否使用 Wave Shuffle（`permute/dpp`）而非多轮 `s_barrier`，以及内层循环是否存在多余的 VALU 整数开销。
+
+### 第 5 步：用独立 PMC 锁定首要瓶颈
+按 [2.2 PMC 工具链](../profiling/02-hipprof-and-parser.md) 单独运行 `hipprof --pmc --pmc-type 3` 并用 `parse_hipprof_pmc.py` 解析，对照 [Agent 诊断决策树](../05-modeling/auto-analysis.md#agent-decision-tree) 判定首要瓶颈：
+- `scr > 0`（寄存器溢出）；
+- `SQ_LDS_BANK_CONFLICT`（32-bank 冲突）；
+- `SQ_WAIT_INST_LDS`（LDS 等待与流水未重叠）；
+- `TCC_HIT / TCC_MISS`（8 MiB L2 局部性差）；
+- `TCP_TCP_TA_DATA_STALL_CYCLES`（非合并访存或带宽饱和）；
+- 极短耗时 `~3 µs`（Launch 开销主导，需融合或 HIP Graph）。
+
+### 第 6 步：单变量对照、严格对拍与无 Profiler 计时
+每次仅改动一个正交变量（如 Block 大小、Tile 尺寸、XOR Swizzle、`GROUP_M`、Split-K 或算子融合），按固定门禁验证：**FP32 参考结果对拍 → `.s` 静态审查 → 无 profiler 独立多轮中位数计时 → 独立 PMC 复核 → 回到 vLLM/SGLang 验收端到端 TTFT/TPOT**。不仅记录加速比，同时写清因果机制（避免出现 E09 `BK=16` 那样单个计数器下降但耗时反增的误判）。
+
+---
+
+## 三、向海光 DCU 研发侧持续确认与反馈的清单
+
+结合 BW100（`gfx936`）实测与 BW1100（`gfx938`）及下一代 DCU 演进需求，建议持续同步以下议题：
+
+| 反馈方向 | 已观测问题 / 待确认细节 |
 |---|---|
-| CU / SIMD | CU 组织、SIMD 数量、物理 Lane 宽度及 Wavefront Size |
-| Scheduler | Wavefront 驻留上限、调度和指令发射机制 |
-| MMAC | 指令形状、数据类型、Lane Layout、延迟和吞吐 |
-| VGPR / SGPR | 容量、分配粒度、资源占用限制及 Spill 行为 |
-| LDS | 容量、Bank 组织、访问粒度、吞吐及冲突规则 |
-| Cache / HBM | 缓存层级、带宽、访问延迟和数据路径 |
-| 编译器 | HIP/Triton 到 ISA 的映射、寄存器分配及优化选项 |
-| Profiling | 硬件计数器、指令执行、Stall、访存与矩阵计算指标 |
-
-应优先获取与实际运行芯片型号匹配的参数和工具说明。
-
-对于下一代 DCU，需要特别关注哪些微架构变化会影响当前已经积累的 Kernel 优化策略。
-
----
-
-## 十一、最终总结：怎样理解整个 DCU 微架构？
-
-可以把 DCU 看成一个具备大量并行计算资源的系统。
-
-**任务组织方面：**
-
-Grid 负责组织全部计算任务，Block 负责组织线程协作，Wavefront 是重要的硬件执行单位，CU 则提供实际计算资源。
-
-**指令执行方面：**
-
-Scheduler 选择就绪 Wavefront，SALU 处理标量与控制操作，VALU 处理向量计算，MMAC 完成高吞吐矩阵乘加，访存单元负责数据加载和存储。
-
-**数据存储方面：**
-
-VGPR/SGPR 保存指令执行所需的寄存器值，LDS 支持 Block 内的数据共享和复用，Cache 减少部分全局访存成本，HBM 保存大容量模型数据。
-
-**性能优化方面：**
-
-Occupancy 影响可驻留并参与延迟隐藏的 Wavefront 数量；寄存器和 LDS 决定部分资源使用上限；指令流水和数据依赖影响计算效率；访存模式和数据复用影响数据供给效率。
-
-对于实际算子优化，不能只关注某一种硬件资源。
-
-真正高效的 Kernel，需要在计算、访存、寄存器、LDS、指令调度与并行度之间取得平衡。
-
-因此可以把整个专题的核心理解为：
-
-**GPU Kernel 优化，本质上是让计算任务以适合目标微架构的方式组织执行，并让硬件计算能力、数据供给能力和调度能力尽可能协调工作。**
+| **驻留与资源上限** | BW100 运行时标称 `40 wave/CU` 但软件栈实测封顶 `32 wave/CU`；下一代 DCU 的实际驻留上限、VGPR 物理堆（是否仍为 `192 KiB/SIMD`）与 SGPR 分配粒度 |
+| **MMAC 指令与编译器** | 跨代 builtin 命名统一性（如 `gfx938` `new_fp8_fp8` clang 未识别但内联汇编可用）、LIT vs non-LIT 写回布局官方文档、新精度（FP8 / FP4 / INT4）指令速率与延迟 |
+| **LDS 与 L2 缓存** | 下一代单 CU LDS 容量与双缓冲台阶变化、L2 容量及多通道分区映射规则、非临时加载（`glc slc`）策略 |
+| **编译器与 Triton 后端** | Triton lowering 生成 `v_mmac` 时的 LDS 等待偏高（E09 `SQ_WAIT_INST_LDS` 显著高于 rocBLAS）与自动双缓冲调度改进 |
+| **Profiling 与仿真工具** | `hipprof` 各 PMC 计数器的精确单位与跨 CU 聚合口径文档、Stall 细分指标及 DCUSIM 内部仿真流程 |

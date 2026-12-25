@@ -1,172 +1,85 @@
-# 案例 1：LSTM Persistent MMAC Kernel 硬件协同拆解
+# 4.4 案例 1：LSTM Persistent MMAC Kernel 硬件协同拆解
 
-## 七、结合 LSTM Persistent MMAC Kernel 理解硬件协同
+本案例拆解一个基于海光 DCU 的 `H128` LSTM Persistent MMAC Kernel（`adaptive_lstm_mmac_packed_kernel`），展示如何在单个常驻 Kernel 中联合组织 **MMAC、VGPR、LDS 双缓冲、VALU/SFU 与调度器**。
 
-这一部分结合之前的 H128 LSTM 项目进行理解。
+> **口径说明**：本节基于项目设计笔记整理线程配置、数据结构与计算流；具体的 Batch 与 Wave 映射细节仍需以实际源码核对为准。
 
-需要说明：以下保留你原笔记中的线程配置、数据结构和计算思路，但尚未重新检查完整的 adaptive_lstm_hip.cu 源码，因此具体的 Batch 与 Wave 分工映射仍应以代码为准。
+---
 
-### 7.1 LSTM 的计算结构
+## 1. LSTM 的计算结构
 
-LSTM 当前时间步依赖：
+LSTM 当前时间步 $t$ 依赖当前输入 $x_t$、上一时间步隐状态 $h_{t-1}$ 与细胞状态 $c_{t-1}$，核心矩阵乘加为：
 
-- 当前输入 $x_t$。
-- 上一时间步 Hidden State $h_{t-1}$。
-- 上一时间步 Cell State $c_{t-1}$。
+$$
+G_t = x_t W_{ih}^{T} + h_{t-1} W_{hh}^{T} + b
+$$
 
-主要矩阵计算为：
+按数据依赖可分为两部分：
+- **Input Projection**（$x_t W_{ih}^{T}$）：输入序列已知时，各时间步彼此独立，可提前合并为大矩阵 GEMM 批量计算。
+- **Recurrent Projection**（$h_{t-1} W_{hh}^{T}$）：严格依赖上一时间步输出 $h_{t-1}$，必须按时间步串行递推，属于典型的低延迟、高频小矩阵场景。
 
+## 2. 四个 Gate 与矩阵维度
 
-G_t=x_tW_{ih}^{T}+h_{t-1}W_{hh}^{T}+b
+对于隐藏维度 $H$ 的 LSTM，门控输出 $G_t \in \mathbb{R}^{4H}$ 包含 Input Gate（$g_i$）、Forget Gate（$g_f$）、Cell Candidate（$g_c$）与 Output Gate（$g_o$），逐元素激活与状态更新为：
 
+$$
+i_t = \sigma(g_i), \quad f_t = \sigma(g_f), \quad \tilde{c}_t = \tanh(g_c), \quad o_t = \sigma(g_o)
+$$
 
-可以拆成两个部分。
+$$
+c_t = f_t \odot c_{t-1} + i_t \odot \tilde{c}_t, \quad h_t = o_t \odot \tanh(c_t)
+$$
 
-**Input Projection**
+其中 $\odot$ 表示逐元素乘法。以 `H = 128` 为例：
+- Hidden State、Cell State 与 Recurrent 输入维度均为 `128`；
+- 四个 Gate 拼接后的总输出维度为 `4 × 128 = 512`；
+- 单样本 Recurrent Projection 的矩阵乘法形状为：
 
+$$
+[1, 128] \times [128, 512] \rightarrow [1, 512]
+$$
 
-x_tW_{ih}^{T}
+（权重矩阵是否转置以具体实现的内存排布为准。）
 
+## 3. 为何使用 MMAC 与输出 Tile 划分
 
-在输入序列已知的情况下，各时间步的这部分矩阵计算不依赖先前的 Hidden State，因此可以提前批量计算。
+Recurrent Projection 主体是矩阵乘法。采用 MMAC 专用路径时，按输出列宽 `16` 划分 Tile：
+- 单个 Gate 的 `128` 维输出对应 `128 / 16 = 8` 个 16 列 Tile；
+- 四个 Gate 合计 `512` 维输出共对应 `512 / 16 = 32` 个 16 列 Tile。
 
-**Recurrent Projection**
+分析循环次数时需区分单 Gate（8 Tile）与全四 Gate（32 Tile），并核对实现是否采用了 Gate 融合、多 Batch 合并或更大的 Wave 输出分块。
 
+## 4. 线程配置：为何选择每 Block 256 线程
 
-h_{t-1}W_{hh}^{T}
-
-
-该部分依赖上一时间步的 Hidden State，必须遵循时间递推关系。
-
-### 7.2 LSTM 为什么有四个 Gate？
-
-对于 Hidden Size = H 的 LSTM：
-
-
-G_t\in \mathbb{R}^{4H}
-
-
-它包含四个 Gate 的输入：
-
-- Input Gate。
-- Forget Gate。
-- Cell Candidate。
-- Output Gate。
-
-随后计算：
-
-
-i_t=\sigma(g_i)
-
-
-
-f_t=\sigma(g_f)
-
-
-
-\tilde c_t=\tanh(g_c)
-
-
-
-o_t=\sigma(g_o)
-
-
-
-c_t=f_t\odot c_{t-1}+i_t\odot\tilde c_t
-
-
-
-h_t=o_t\odot\tanh(c_t)
-
-
-这里的 $\odot$ 表示逐元素乘法。
-
-以 H128 为例：
-
-- Hidden State 长度：128。
-- Cell State 长度：128。
-- Recurrent 输入矩阵长度：128。
-- 四个 Gate 的总输出长度：512。
-
-因此，Recurrent Projection 可以表示为：
-
-
-[1,128]\times[128,512]\rightarrow[1,512]
-
-
-具体矩阵是否带转置，应按照代码中的权重存储方式确认。
-
-### 7.3 为什么使用 MMAC？
-
-Recurrent Projection 的主要计算是矩阵乘法。
-
-使用普通向量 FMA 虽然可以实现，但可能无法充分利用专门的矩阵计算能力。
-
-MMAC 可以将矩阵计算组织为多个 Tile，由 Wavefront 协同执行。
-
-例如，假设目标输出分块宽度为 16：
-
-- 单个 Gate 的 128 个输出可以划分为 8 个 16 列 Tile。
-- 四个 Gate 的 512 个输出总共对应 32 个 16 列 Tile。
-
-这是你原笔记中需要补充的一个重要细节：
-
-**H128 划分为 8 个 16 列 Tile，描述的是 128 维范围；如果讨论四个 Gate 的完整 Recurrent 输出，则总维度是 512，需要考虑全部 32 个输出 Tile。**
-
-实际 Kernel 可能通过 Gate 融合、Batch 合并或者更大的 Wave Tile 调整计算组织，不能只根据 Hidden Size 推断整个循环次数。
-
-### 7.4 为什么选择 256 个 Thread？
-
-你之前的项目使用：
+Kernel 启动配置为：
 
 ```cpp
 __global__ void __launch_bounds__(256)
 adaptive_lstm_mmac_packed_kernel(...)
 ```
 
-并以每 Block 256 个线程启动。
+在 BW100（Wave64）下：
 
-在 Wave64 模型下：
+$$
+256 = 4 \times 64
+$$
 
-
-256=4\times64
-
-
-所以一个 Block 包含四个 Wavefront。
-
-如果每个 Wavefront 负责一个 16 列输出 Tile，那么四个 Wavefront 在一个阶段可以覆盖四个 Tile。
-
-例如对于某一 Gate 的 128 维输出：
+单个 Block 包含 **4 个 Wavefront**，刚好分别绑定至单个 CU 内的 4 组 SIMD。假设每个 Wave 负责一个 16 列输出 Tile，4 个 Wave 一轮覆盖 4 个 Tile（以单个 Gate 的 128 维为例）：
 
 ```text
-Wave 0 → Tile 0：0～15
-Wave 1 → Tile 1：16～31
-Wave 2 → Tile 2：32～47
-Wave 3 → Tile 3：48～63
-
-下一轮：
-
-Wave 0 → Tile 4：64～79
-Wave 1 → Tile 5：80～95
-Wave 2 → Tile 6：96～111
-Wave 3 → Tile 7：112～127
+第 1 轮：Wave 0 → Tile 0 (0..15) | Wave 1 → Tile 1 (16..31) | Wave 2 → Tile 2 (32..47) | Wave 3 → Tile 3 (48..63)
+第 2 轮：Wave 0 → Tile 4 (64..79) | Wave 1 → Tile 5 (80..95) | Wave 2 → Tile 6 (96..111) | Wave 3 → Tile 7 (112..127)
 ```
 
-但实际 Kernel 还可能同时处理多个 Batch 样本。
+若单个 Block 同时处理多个 Batch 样本，读代码时首要核对的便是如下索引映射：
 
-因此需要通过线程索引和输出地址计算，明确以下映射：
+$$
+(\text{Block},\; \text{Wave},\; \text{Lane}) \longrightarrow (\text{Batch},\; \text{Gate},\; \text{Output Tile})
+$$
 
+## 5. LDS 组织：为何用片上共享存储保存状态
 
-(\text{Block},\text{Wave},\text{Lane})
-\rightarrow
-(\text{Batch},\text{Gate},\text{Output Tile})
-
-
-这一步应该成为后续分析该 Kernel 的重点。
-
-### 7.5 为什么使用 LDS 保存 Hidden 与 Cell？
-
-你原来记录的 LDS 数组包括：
+Kernel 在 LDS 中维护三组核心缓冲区：
 
 ```cpp
 __shared__ half h_buf[2][...];
@@ -174,125 +87,50 @@ __shared__ float cell_lds[...];
 __shared__ float recur_h[...];
 ```
 
-可以分别理解为：
+- **`h_buf[2][...]`**：双缓冲保存 Hidden State，使当前步写入的新状态 $h_t$ 与正在读取的旧状态 $h_{t-1}$ 位于不同缓冲区，避免读写覆盖冲突，同时减少额外屏障。
+- **`cell_lds[...]`**：片上保存 Cell State $c_t$，避免每个时间步写回 HBM。
+- **`recur_h[...]`**：存放 Recurrent 计算阶段需要块内跨线程交换的中间结果。
 
-**h_buf：** 保存 Hidden State，双缓冲可以让上一时间步的输入与当前时间步的输出使用不同存储区域，避免覆盖仍需要读取的数据。
+落地到 BW100 时，需确保三组数组总字节数严守 [1.3 与 1.4 的 LDS 约束](../03-memory/memory-hierarchy.md)（单 CU 64 KiB 上限、32 KiB 双块驻留台阶），并检查访问步长是否触发 32-bank 冲突。
 
-**cell_lds：** 保存 Cell State，用于下一时间步的更新。
-
-**recur_h：** 保存 Recurrent 计算过程中需要跨线程共享或继续使用的中间结果。
-
-这些数组的具体大小、数据布局以及读写顺序，决定 LDS 占用和同步开销。
-
-### 7.6 Persistent Kernel 如何工作？
+## 6. Persistent Kernel 的工作机制与设计取舍
 
 ![LSTM Persistent MMAC Kernel 与硬件协同图解（图文笔记图 2）](../assets/images/dcu_note_fig2.png)
 
-传统分步实现可以是：
+如果采用传统逐时间步启动模式，每个时间步 $t$ 都要经历“Kernel 启动（~3 µs 固定开销）→ 从 HBM 读 $h_{t-1}, c_{t-1}$ → 计算 → 写回 HBM”，在长序列小 Batch 场景下，启动延迟与显存往返会占据绝大部分耗时。
+
+**Persistent Kernel** 将整个时间步循环收进单次常驻启动的 Kernel 中：
 
 ```text
-时间步 t=0
-启动 Kernel
-计算 h0、c0
-写回全局内存
-
-时间步 t=1
-启动 Kernel
-读取 h0、c0
-计算 h1、c1
-写回全局内存
-
-时间步 t=2
-...
+单次 Kernel 启动
+  └─ Block 分配至 CU，在 LDS 初始化 Hidden / Cell 状态
+       └─ for t = 0 .. T-1:
+            ├─ 从 LDS 读取 h_{t-1}，经 VGPR 送入 MMAC 计算 Recurrent Projection
+            ├─ VALU / SFU 完成 4 个 Gate 激活与 c_t、h_t 更新
+            └─ 新状态写回 LDS 双缓冲并执行 __syncthreads()
+  └─ 全部时间步结束后一次性将最终结果写回 HBM
 ```
 
-而 Persistent Kernel 可以把整个时间循环留在一个长期运行的 Kernel 中：
+**收益与代价权衡**：
+- **收益**：彻底消除逐时间步的 Kernel Launch 开销，融合 Recurrent / Gate / 状态更新，把 $h_t$ 与 $c_t$ 留在片上 LDS 消除 HBM 往返。
+- **反面代价与边界条件**：Persistent Kernel 往往消耗更多 VGPR 与 LDS，容易压低单 CU 并发驻留的 Block 数甚至触发 VGPR Spill；同时，若 Batch 过小导致启动的 Block 总数远少于 BW100 的 64 CU，常驻设计反而可能因并行度不足而不及大批量非 Persistent 实现。这一“用单次启动换片上常驻、同时警惕驻留与并行度”的权衡，同样直接适用于大模型推理中的 **Persistent GEMM 与 MoE Grouped GEMM**。
 
-```text
-Kernel 启动
-    │
-    ├── Block 分配到 CU
-    │
-    ├── Wavefront 创建并驻留
-    │
-    ├── LDS 初始化 Hidden / Cell
-    │
-    └── 时间循环
-         │
-         ├── t=0
-         │   ├── MMAC 计算 Recurrent
-         │   ├── Gate 计算与状态更新
-         │   └── 写回 LDS
-         │
-         ├── t=1
-         │   ├── 从 LDS 读取上一时刻状态
-         │   ├── MMAC 计算 Recurrent
-         │   ├── Gate 计算与状态更新
-         │   └── 写回 LDS
-         │
-         └── ...
-    │
-    └── 最终结果写回 Global Memory
-```
+## 7. 单时间步硬件组件协同流程
 
-Persistent Kernel 的主要潜在收益包括：
+1. **Scheduler（调度器）**：调度块内 4 个 Wave64 轮流发射指令，掩盖访存与指令延迟。
+2. **VMEM / LDS**：从 LDS 取上一时间步隐状态，从全局内存/L2 读取或复用权重矩阵。
+3. **VGPR**：按目标架构 MMAC Lane 布局打包输入片段并保存 FP32 累加器（严守 `.vgpr_spill_count == 0`）。
+4. **MMAC**：执行高吞吐矩阵乘加计算 4 个 Gate 的线性项。
+5. **VALU / SFU**：执行 `sigmoid`、`tanh` 与逐元素乘加更新 $c_t$、$h_t$。
+6. **LDS 同步**：写回双缓冲并执行 `__syncthreads()`，进入下一时间步 $t+1$。
 
-1. 减少逐时间步 Kernel Launch 开销。
-2. 在同一个 Kernel 中融合 Recurrent、Gate 和状态更新。
-3. 在 LDS 或寄存器中复用 Hidden/Cell 等中间状态。
-4. 减少不必要的全局显存读写。
-5. 减少重复的调度、初始化及部分数据准备成本。
+## 8. 针对性优化检查清单
 
-但 Persistent Kernel 也有代价。
-
-如果每个 Block 的 LDS 或寄存器占用过大，会降低 CU 上的并发驻留数量。
-
-如果 Block 数量不足，还可能无法充分利用所有 CU。
-
-因此 Persistent 方案并不是一定比非 Persistent 方案更快。
-
-### 7.7 LSTM Kernel 中各组件如何协同？
-
-可以把一次时间步计算拆分为：
-
-**第一步：Scheduler 调度 Wavefront**
-
-四个 Wavefront 根据 Kernel 的计算任务执行各自的矩阵 Tile。
-
-**第二步：VMEM/LDS 提供计算数据**
-
-从 LDS 读取上一时间步 Hidden State，加载或复用 Recurrent Weight。
-
-**第三步：VGPR 保存矩阵片段**
-
-输入数据按照 MMAC 所需 Layout 分布到寄存器。
-
-**第四步：MMAC 执行 Recurrent Projection**
-
-利用矩阵乘加指令计算对应的 Gate 输入片段。
-
-**第五步：VALU 与特殊数学指令完成 Gate 更新**
-
-执行 Sigmoid、Tanh、逐元素乘法与加法等操作。
-
-**第六步：LDS 保存新的 Hidden/Cell**
-
-通过必要的同步，确保下一个时间步读取到正确数据。
-
-**第七步：继续下一个时间步**
-
-Wavefront 保持在同一个 Kernel 中执行，直至序列处理完成。
-
-### 7.8 LSTM Persistent Kernel 的优化重点
-
-| 硬件组件 | 需要分析的内容 | 可能的优化方向 |
+| 硬件组件 | 重点检查项 | 对应优化方向 |
 |---|---|---|
-| Scheduler / Wavefront | 4 个 Wave 的工作划分与等待情况 | 调整 Wave 数和任务映射 |
-| MMAC | 矩阵指令利用率与依赖关系 | 优化矩阵 Tile、提高指令并行度 |
-| VGPR | 矩阵操作数和累加结果占用 | 控制寄存器压力、避免 Spill |
-| LDS | Hidden/Cell/临时结果存储 | 优化布局、减少重复访问与同步 |
-| VMEM | 权重加载和结果写回 | 提高数据复用、改善访存模式 |
-| VALU / 特殊函数 | Gate、Sigmoid、Tanh | 计算融合、减少冗余操作 |
-| CU | Block 驻留与整体利用率 | 平衡 Persistent 状态规模和并行度 |
-
----
+| **Scheduler / Wavefront** | 4 个 Wave 的负载划分与等待来源 | 调整 Wave 数量与 Tile 分工，对照 E04 平衡 TLP 与 ILP |
+| **MMAC** | 是否生成 `v_mmac_*`、累加器独立链数量 | 增加波内独立输出子块，核对目标架构写回布局 |
+| **VGPR** | 是否超 256 触发 Spill（`scr > 0`）、是否因 `__launch_bounds__` 强压导致溢出 | 严守 `scr == 0`，必要时缩小单步寄存器分块 |
+| **LDS** | 总用量是否越过 32 KiB 悬崖、是否存在 32-bank 冲突 | 改用 XOR Swizzle 消冲突、使用 `ds_read_b128` 宽加载 |
+| **VMEM / L2** | Recurrent 权重是否常驻 8 MiB L2 | `H128` 权重 `128×512×2 B = 128 KiB` 远小于 8 MiB L2，确保合并读取复用 L2 |
+| **VALU / SFU** | Gate 激活与整数下标指令占比 | 减少内层逐线程整数运算，将公共偏移交由 SALU/SGPR |

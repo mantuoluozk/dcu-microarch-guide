@@ -48,6 +48,28 @@ python3 experiments/parse_hipprof_pmc.py e09-base-pmc.csv --kernel gemm_kernel -
 
 :::
 
+---
+
+## 3. 多版本 PMC Diff 与一键红线诊断
+
+仓库已配套两款纯 Python 标准库脚本（零额外依赖），可直接接入人工调优或 AI Agent 闭环：
+
+### 多版本 PMC Diff（`diff_hipprof_pmc.py`）
+直接对比优化前后的两份 `hipprof --pmc --pmc-type 3` CSV，逐项输出绝对差值与变化百分比，并在触发 `scr > 0`（G1）、跨过 32 KiB LDS 悬崖（G4）或“计数器下降但耗时反增”（G8）时自动告警：
+
+```bash
+python3 experiments/diff_hipprof_pmc.py e09-base-pmc.csv e09-bk16-pmc.csv --kernel gemm_kernel
+```
+
+### Roofline + `.s` + PMC 联合自动诊断（`diagnose_kernel.py`）
+结合 [dcu-arch-profile.yaml](/data/dcu-arch-profile.yaml) 的实测红线（G1–G8），输出 Roofline 区间、静态 ISA 体检结果与下一步推荐改动（支持 `--json` 供 Agent 直接解析）：
+
+```bash
+python3 experiments/diagnose_kernel.py --arch gfx936 \
+  --flops 137438953472 --bytes 100663296 --time-ms 1.4120 \
+  --block-size 256 --grid-blocks 1024 \
+  --isa e09-base.s --pmc e09-base-pmc.csv --kernel gemm_kernel --expect-mmac
+```
+
 ### 扩展工具规划（待补充）
-- [ ] **自动化多版本 Diff 工具**：直接对比优化前后两份 `hipprof` CSV，高亮耗时、Spill、Bank Conflict 与 Stall 变化百分比。
-- [ ] **`torch.profiler` 热点自动聚合脚本**：针对 `vllm` / `SGLang` 推理 Trace 自动按算子类别（GEMM / Attention / MoE / Norm / 通信）归类占比。
+- [ ] **`torch.profiler` 热点自动聚合脚本**：针对 `vLLM` / `SGLang` 推理 Trace 自动按算子类别（GEMM / Attention / MoE / Norm / 通信）归类占比。

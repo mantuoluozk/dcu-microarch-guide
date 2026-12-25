@@ -52,7 +52,8 @@ export default defineConfig({
       { text: 'BW100 基线', link: '/baselines/bw100-gfx936' },
       { text: 'Profiling 工具', link: '/profiling/01-toolchain-overview' },
       { text: '实战实验', link: '/labs/' },
-      { text: '大模型优化', link: '/cases/llm-operators-playbook' }
+      { text: '大模型优化', link: '/cases/llm-operators-playbook' },
+      { text: 'Agent 约束卡', link: '/05-modeling/auto-analysis' }
     ],
 
     sidebar: [
@@ -72,9 +73,9 @@ export default defineConfig({
           { text: '1.1 从 Kernel 启动到 CU', link: '/01-overview/software-stack' },
           { text: '1.2 CU、Wavefront 与计算路径', link: '/02-compute/cu-and-simt' },
           { text: '1.3 数据路径、缓存与同步', link: '/03-memory/memory-hierarchy' },
-          { text: '1.4 调度与延迟隐藏', link: '/04-scheduling/occupancy-and-roofline' },
-          { text: '1.5 MMAC 矩阵乘加', link: '/02-compute/mmac' },
-          { text: '1.6 三分钟白板复述', link: '/01-overview/whiteboard-review' }
+          { text: '1.4 调度、Occupancy 与 Roofline', link: '/04-scheduling/occupancy-and-roofline' },
+          { text: '1.5 MMAC 与 Tiled GEMM 解剖', link: '/02-compute/mmac' },
+          { text: '1.6 三分钟白板复述与双算子自检', link: '/01-overview/whiteboard-review' }
         ]
       },
       {
@@ -120,19 +121,19 @@ export default defineConfig({
         text: '第四部分：大模型推理优化',
         collapsed: false,
         items: [
-          { text: '4.1 推理热点分析（待补充）', link: '/llm-opt/01-framework-profiling' },
-          { text: '4.2 GEMM 与 MoE（待补充）', link: '/llm-opt/02-gemm-and-moe' },
-          { text: '4.3 Attention 与 KV（待补充）', link: '/llm-opt/03-attention-kvcache' },
+          { text: '4.1 推理热点与系统瓶颈', link: '/llm-opt/01-framework-profiling' },
+          { text: '4.2 GEMM、量化与 MoE 优化', link: '/llm-opt/02-gemm-and-moe' },
+          { text: '4.3 Attention 与 KV Cache 优化', link: '/llm-opt/03-attention-kvcache' },
           { text: '4.4 LSTM Persistent 拆解', link: '/cases/lstm-persistent-kernel' },
-          { text: '4.5 优化六步法与反馈', link: '/cases/llm-operators-playbook' }
+          { text: '4.5 算子映射、六步法与反馈', link: '/cases/llm-operators-playbook' }
         ]
       },
       {
-        text: '路线图',
+        text: 'Agent 约束与路线图',
         collapsed: false,
         items: [
-          { text: '后续实验路线图与更新日志', link: '/roadmap' },
-          { text: '微架构自动化分析（待补充）', link: '/05-modeling/auto-analysis' }
+          { text: '面向 Agent 的微架构约束卡', link: '/05-modeling/auto-analysis' },
+          { text: '后续实验路线图与更新日志', link: '/roadmap' }
         ]
       }
     ],

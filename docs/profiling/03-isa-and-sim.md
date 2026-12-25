@@ -1,15 +1,19 @@
 # 2.3 ISA 反汇编分析与仿真工具（DCUSIM 待补充）
 
-## 1. 如何导出与阅读设备端 AMDGCN ISA？
+阅读设备端 AMDGCN `.s` 汇编是连接高层 HIP/Triton 代码与硬件执行机制的直接手段，也是 [Agent 自动优化闭环](../05-modeling/auto-analysis.md) 中 **Gate 2（静态 ISA 审查）** 的核心输入。
 
-### HIP Kernel 导出方法
+---
+
+## 1. 如何导出设备端 AMDGCN ISA
+
+### HIP Kernel 导出
 
 ```bash
 hipcc -O3 -std=c++17 --offload-arch=gfx936 -save-temps my_kernel.hip -o my_kernel
-# 在生成目录查找 *-hip-amdgcn-*.s 汇编文件
+# 在当前目录查找 *-hip-amdgcn-*.s 汇编文件
 ```
 
-### Triton Kernel 导出方法
+### Triton Kernel 导出
 
 ```python
 compiled = my_triton_kernel[grid](...)
@@ -17,17 +21,42 @@ with open("my_kernel_isa.s", "w") as f:
     f.write(compiled.asm["amdgcn"])
 ```
 
-### 看懂一份 `.s` 汇编的 5 个关键检查点
+---
 
-1. **元数据区（`.amdhsa_kernel` / `.vgpr_count`）：** 检查 `vgpr_count`、`sgpr_count`、`group_segment_fixed_size`（LDS）以及 `private_segment_fixed_size`（是否发生 `Scratch` 溢出）。
-2. **异步访存与等待（`global_load` / `s_waitcnt`）：** 看加载指令与 `s_waitcnt vmcnt(0)` 之间是否穿插了足够的独立计算指令。
-3. **分支形态：** 检查是走标量跳转 `s_cbranch_scc`，还是谓词选择 `v_cndmask_b32`，或是 `s_and_saveexec_b64` 分支发散。
-4. **矩阵指令生成：** 检查是否正确生成了 `v_mmac_*` / `v_mfma_*` 矩阵乘加指令。
-5. **跨 Lane 通信：** 检查规约是否生成了 `v_perm` / `ds_bpermute` / `_dpp` 指令，减少 `s_barrier` 次数。
+## 2. `.s` 汇编 6 项静态检查点与一键命令（对齐红线 G1–G7）
+
+导出 `.s` 文件后，先用下面一组命令完成快速静态体检，再决定是否进入耗时测量：
+
+```bash
+# 1. 元数据资源核对（检查 VGPR <= 256、vgpr_spill_count == 0、SGPR <= 100、LDS 是否越过 32 KiB 悬崖）
+grep -E '\.(vgpr_count|vgpr_spill_count|sgpr_count|sgpr_spill_count|group_segment_fixed_size|private_segment_fixed_size)' my_kernel.s
+
+# 2. 确认是否存在 Scratch 溢出访存指令（正常应无输出）
+grep -nE 'scratch_load|scratch_store' my_kernel.s | head -n 20
+
+# 3. 统计核心指令分布（矩阵指令、128-bit 向量加载、LDS 宽加载、同步屏障、跨 Lane 规约）
+grep -cE '\bv_mmac_' my_kernel.s
+grep -cE 'global_load_dwordx4|buffer_load_dwordx4' my_kernel.s
+grep -cE 'ds_read_b128' my_kernel.s
+grep -cE '\bs_barrier\b' my_kernel.s
+grep -cE 'ds_bpermute|v_perm|_dpp' my_kernel.s
+```
+
+逐项判读标准：
+
+1. **资源元数据与零溢出（G1 / G4 / G5）**：
+   - `.vgpr_spill_count` 必须为 `0`（BW100 重度溢出可暴跌 `22.9×`）；
+   - `.sgpr_count` 逼近或达到 `100` 时警惕向 VGPR 溢出；
+   - `.group_segment_fixed_size` 若略超 `32768 B`（例如双缓冲 + Padding），需核对是否触发单 CU `2 → 1 Block` 的 `1.75×` 悬崖。
+2. **异步访存与 `s_waitcnt` 重叠**：查看 `global_load_*` 与 `s_waitcnt vmcnt(k)` 之间是否穿插了独立计算指令；双缓冲循环中应能看到 `vmcnt(1)` 或类似非零等待以维持在途预取。
+3. **分支形态**：全波一致跳转为 `s_cbranch_scc`，短分支谓词化为 `v_cndmask_b32`，波内发散为 `s_and_saveexec_b64`。
+4. **矩阵指令生成（G6）**：Compute-bound GEMM 必须看到 `v_mmac_*`；在 BW100（`gfx936`）上不可出现 `gfx938+` 专属的 `_lit_lts` 或 FP8 指令。
+5. **宽访存与 L2 保护**：访存密集型算子应优先生成 `global_load_dwordx4`（128-bit）与 `ds_read_b128`（BW100 实测 `18.39 TB/s`）；流式冷权重非临时加载会带有 `glc slc` 标记。
+6. **跨 Lane 规约**：行规约（RMSNorm / Softmax）应看到 `ds_bpermute` / `_dpp` 指令配合极少量 `s_barrier`（如 E08 仅 2 次），而非多轮纯 LDS 树屏障。
 
 ---
 
-## 2. 微架构仿真工具：DCUSIM（待补充）
+## 3. 微架构仿真工具：DCUSIM（待补充）
 
 > 待获取到研发侧提供的 DCUSIM 工具版本后，在此补充：
 > - 仿真环境配置与 Trace 输入准备

@@ -242,7 +242,7 @@ Sample FMA check: c[0]=6.50 (expected 6.50), avg time=0.0229 ms
 | 架构代号 (`gcnArchName`) | `gfx936:sramecc+:xnack-` | 编译指定 `ARCH=--offload-arch=gfx936` 可避免多架构胖二进制编译 |
 | CU 数量 | `64` | Grid 中的 Block 数至少为 64 的整数倍才能打满全卡 |
 | `warpSize` | `64`（Wave64） | Block Size 必须按 64 对齐 |
-| 每 CU 最大驻留 Wave 数 | `40`（`2560` 线程） | 理论 Occupancy 的上限分母 |
+| 每 CU 最大驻留 Wave 数 | 标称 `40`（`2560` 线程），实测封顶 **`32`**（`2048` 线程） | 建模与调优以实测 32 wave/CU 为准，详见 [1.4](../04-scheduling/occupancy-and-roofline.md) |
 | LDS 容量 | `64 KB` | 单 Block 用 >32 KB 时每 CU 只能驻留 1 个 Block |
 | 每 Block 寄存器池 | `196608`（32-bit） | 决定单 Block 可用的最大 VGPR/SGPR 总额 |
 | L2 Cache 容量 | `8192 KB`（`8 MB`） | 容量为运行时报告；实际转折受加载路径和访问模式影响，见 [E06](lab08-memory-latency-ladder.md) |

@@ -134,20 +134,33 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 - 像 `if (i < count)` 这种只有单侧分支、且绝大多数 wave 全员通过的边界检查，代价微乎其微，**千万不要为了省这几条比较指令去冒越界读写风险**；
 - 真正伤性能的是**同一个 Wave64 内部的重型多路发散**：在 BW100 上实测同一段计算按奇偶拆成 **2 路发散**慢 **1.24×**，拆成 **4 路发散**慢 **2.34×**，拆成 **64 路发散**直接慢 **2.83×**（也可对照 [E03 分支实验](../labs/lab03-branch-divergence.md) 查看不同写法生成的汇编差异）。优化原则是尽量让同一个 wave 的 64 个线程走同一条路径。
 
-## 5. 动手实战 · 在汇编里亲眼找到这排开关
+## 5. 动手实战 · 翻译两行汇编，亲眼找到这排开关
 
-先按 [1.1 动手实战](../01-overview/software-stack.md#动手运行) 编译 `vector_add_tutorial.hip`（带 `-save-temps`）。在 `experiments/` 目录下筛选 BW100 生成的 `.s` 汇编，先找 `global_store`，再往前看产生比较和更新开关的两条指令：
+前面我们用 C++ 写了 `if (i < count) { c[i] = a[i] + b[i]; }`。按 [1.1 动手实战](../01-overview/software-stack.md#动手运行) 带 `-save-temps` 编译后，在 `experiments/` 目录下用 `grep` 筛选生成的 `.s` 汇编文件，就能看到编译器实际发给 DCU 的核心指令：
 
 ```bash
 grep -nE 'v_cmp|saveexec|global_load|global_store' *tutorial*-hip-amdgcn-*-gfx936.s
 ```
 
+把挑出来的关键几行按执行顺序摆在一起（分号 `;` 后面是翻译）：
+
 ```asm
-v_cmp_gt_i32_e32   vcc, s1, v0
-s_and_saveexec_b64 s[0:1], vcc
+v_cmp_gt_i32_e32   vcc, s1, v0      ; ① 64个线程各自比较：s1(1000) > v0(下标 i)？结果记入 vcc
+s_and_saveexec_b64 s[0:1], vcc      ; ② 把旧开关备份到 s[0:1]，再按 vcc 关掉越界线程的总开关
+global_load_dword  ...              ; ③ 只有开关开着的线程才去显存读 a[i]、b[i]
+global_store_dword ...              ; ④ 只有开关开着的线程才把结果写回 c[i]
 ```
 
-这两行正好对应上面刚讲的开关流程：第一行逐 lane 比较 `count > i` 并把结果放进 `VCC`；第二行把旧 `EXEC` 备份好，再把 `VCC` 和原 `EXEC` 取交集。对最后一个 wave（索引 960–1023），`EXEC` 低 40 位保持打开、高 24 位被关掉，后面的 `global_load` 与 `global_store` 只对前 40 个 lane 生效，完美解释了 1.1 终端输出的 `24 untouched`。
+汇编指令名字看着吓人，其实都是英文缩写拼起来的，拆开就能一眼看懂：
+
+- **第一行 `v_cmp_gt_i32_e32 vcc, s1, v0`**：
+  - `v_` 表示向量指令（64 个线程一起执行），`cmp` 是比较（compare），`gt` 是大于（greater than），`i32` 是 32 位整数；
+  - 后面的三个位置里，**最左边的 `vcc` 用来接结果**，右边是要比较的两个数：`s1` 是全波共用的数组长度 `1000`，`v0` 是每个线程各自的下标 `i`。这行指令把 `i < 1000` 写成 `1000 > i`，每个线程比完真记 `1`、假记 `0`，凑成 64 位放进 `vcc`。
+- **第二行 `s_and_saveexec_b64 s[0:1], vcc`**：
+  - `s_` 表示标量指令（全波只做一次），`and` 是按位与（取交集），`saveexec` 是备份并更新总开关 `EXEC`，`b64` 是 64 位；
+  - 它一口气干了两件事：先借用两个 32 位 SGPR（`s[0:1]`）把原来的 64 位总开关存起来备份（等 `if` 结束后恢复用），再把“原来开着的位”和“`vcc` 里为 `1` 的位”取交集——确保只有原本活跃、且这次也没越界的线程继续亮灯。
+
+代回 1000 个元素的最后一个 wave（下标 `960 ~ 1023`）：前 40 个线程（`960 ~ 999`）开关保持打开，正常执行后面的读写；后 24 个线程（`1000 ~ 1023`）开关被关掉，`global_load` 和 `global_store` 自动跳过它们，这就解释了 1.1 运行结果里的 `24 untouched`。
 
 ## 6. 思考题
 

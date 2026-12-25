@@ -101,3 +101,9 @@ python3 experiments/diff_hipprof_pmc.py e09-base-pmc.csv e09-bk16-pmc.csv --kern
 
 后续自动化演进方向：
 - **一键微架构体检与 YAML 自动生成**：串联 `experiments/run_bw100_baseline.sh`、`run_bw100_lds_occupancy.sh` 与 14 项微架构探针，在新卡（如 BW1100 `gfx938` 及下一代 DCU）上自动产出同口径 `dcu-arch-profile.yaml` 与跨代 Diff 报告。
+
+---
+
+## 6. 开箱即用的 AI Agent Skill（`skills/dcu-kernel-opt/SKILL.md`）
+
+仓库已将本页全部规范、L0→L3 四层漏斗、G1–G9 红线与三款 CLI 工具命令打包为标准 Agent Skill：[skills/dcu-kernel-opt/SKILL.md](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/skills/dcu-kernel-opt/SKILL.md)。可直接将该目录链接或复制到你的 Agent 技能目录（如 `~/.gemini/config/skills/`、`~/.claude/skills/` 或 `~/.agents/skills/`）中加载使用，让 Agent 在优化 HIP / Triton / SGLang 算子时自动遵守 BW100 / BW1100 实测约束。

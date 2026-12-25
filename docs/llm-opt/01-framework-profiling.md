@@ -71,30 +71,79 @@
 
 ---
 
-## 4. 多卡通信（TP / EP）与计算重叠
+## 4. Dense vs MoE 实测对比：`Qwen3.6-35B-A3B`（TP=2，混合线性注意力）
 
-当模型扩展到多卡 Tensor Parallelism（TP）或 MoE Expert Parallelism（EP）时，每层还会引入卡间集合通信：
-- **TP AllReduce**：每层 Attention 与 MLP 末尾各一次，Decode 阶段小消息量主要受限于卡间延迟，可优先启用 **`aiter.fused_allreduce_rmsnorm`** 消除额外 Kernel 启动与 HBM 往返；
-- **MoE EP All-to-All**：路由后的 token 跨卡分发与回传极易在通信等待期间令 64 CU 整体空转，应通过 `hipprof --hip-trace` 观察通信流与计算流气泡，采用微批次双流拆分实现通信-计算重叠（Overlap）。
+为对比 Dense 与 MoE 在真实多卡推理下的热点迁移，我们在 `10.17.28.67`（BW100 `HCU[0,1]` 空闲，`TP=2`，`DTK 26.04.1`，`SGLang 0.5.18`）上采集了 **`Qwen3.6-35B-A3B`**（BF16，`30` 层线性注意力 `GatedDeltaRule` + `10` 层全注意力，`Batch=16, input=512, output=16`，Graph OFF）的 Chrome Trace。
+
+> **实机兼容性记录**：在当前 `SGLang 0.5.18` 镜像中，对该混合线性注意力模型同时使用默认 `fa3` 后端与 `--page-size 64` 会在 `HybridLinearKVPool._build_kv_buffer_descs` 触发形状断言错误（`KV buffer shape (14927, 1, 64, 256) does not lead with 955328 rows`）。切换 `--attention-backend triton` 后正常跑通并产出完整 Trace（Prefill `0.6061 s` / `13,515.7 tok/s`，Graph OFF Decode 中位数 `0.1238 s` / `129.2 tok/s`）。
+
+使用更新后的 [parse_sglang_trace.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/parse_sglang_trace.py) 聚合两份 Trace：
+
+| 对比维度 | Dense `Qwen3-8B`（`TP=1`）<br>Prefill / Decode (`B=16`) | **MoE `Qwen3.6-35B-A3B`（`TP=2`）**<br>**Prefill / Decode (`B=16`)** | 关键差异与优化含义 |
+|---|---|---|---|
+| **GPU 总调用次数** | `1,171` / `928` | **`2,083` / `1,474`** | MoE 引入路由、对齐、规约与跨卡通信，Decode 启动次数再增 **58.8%** |
+| **Sum GPU / Wall 跨度** | `738.8 / 748.8 ms` · `20.1 / 58.8 ms` | `585.6 / 601.5 ms` · **`26.6 / 218.1 ms`** | Graph OFF 时 MoE Decode Host 派发气泡远重于 Dense |
+| **GPU 忙碌率** | `98.7%` / `34.2%` | **`97.4%` / `12.2%`** | MoE Decode 的 **87.8%** 墙钟时间耗费在 Host 调度与启动气泡上 |
+| **MoE 占比** | `0%` / `0%` | **`54.32%` (`318.1 ms`) / `58.35%` (`15.5 ms`)** | 成为两阶段第一耗时大户 |
+| **Comm（IPC AllReduce）占比** | `0%` / `0%` | **`12.03%` (`70.4 ms`) / `3.88%` (`1.03 ms`)** | Prefill 跨卡通信已升至第二大户 |
+| **GEMM / Attention / Norm 占比** | Prefill `79.2% / 2.8% / 17.1%` | Prefill `10.1% / 9.5% / 8.6%` · Decode `12.9% / 5.0% / 10.9%` | 线性注意力层替代了大部分传统密集 Attention |
+
+### 从 MoE Decode 抓包中发现的两个关键微架构热点
+
+1. **路由对齐（Align / Permute）吃掉 Decode 纯 GPU 时间的 `22.9%`**：
+   在单步 `26.57 ms` 的纯 GPU 时间里，`fused_moe_kernel` 占 **`8.51 ms`（`32.0%`，80 次）**，而 `_hcu_moe_align_stage3`（`3.12 ms`，`11.7%`，40 次）与 `_hcu_moe_align_stage2`（`2.98 ms`，`11.2%`，40 次）合计耗时 **`6.09 ms`（`22.9%`）**——接近专家 GEMM 本身的四分之三。优化 MoE Decode 时，不能只盯着 Grouped GEMM，必须同步压缩 token 重排与块对齐开销（如融合路由对齐内核）。
+2. **`aiter` 单阶段 IPC AllReduce 在小消息上完胜 RCCL，但大消息反被 RCCL 反超**：
+   SGLang 在 `TP=2` 自动启用的 `aiter::cross_device_reduce_1stage<BF16, 2>`（81 次调用）实测：
+   - **Decode（`B=16`）**：总计 `0.928 ms`，单次平均仅 **`11.4 µs`**（对比下一节同链路 PCIe RCCL `67.6 µs`，**低 `5.9×` 延迟**）；
+   - **Prefill（`B=16, S=512`，单次约 `32 MiB`）**：总计 `70.33 ms`，单次平均 **`868.3 µs`**（对比下一节 RCCL `32 MiB` 的 **`772.3 µs`**，反而慢 `12.4%`）。
+   这表明多卡集合通信必须按消息大小做路径切换：Decode 小消息走低延迟 IPC 单阶段规约，Prefill 大消息切回高带宽 Ring/Tree RCCL。
 
 ---
 
-## 5. 复现命令
+## 5. BW100 多卡通信实测：RCCL AllReduce（TP=2 / 4 / 8）与拓扑约束
+
+在 `10.17.28.67`（8 张 BW100 空闲，`hy-smi --showtopo` 确认全部 8 卡经 **PCIE** 互联，NUMA Node 0，任意两卡 `Weight = 40, Hops = 2`）上，使用 [15_rccl_allreduce_bench.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/15_rccl_allreduce_bench.py) 实测 BF16 `AllReduce` 延迟与总线带宽（`bus_bw = 2 * (N-1)/N * bytes / t`，全部通过 `max_err = 0.0` 校验，5 轮 × 30 次取跨卡最大中位数）：
+
+| 消息大小（对应 `hidden_size=4096` BF16） | **`TP=2`** 延迟 / 总线带宽 | **`TP=4`** 延迟 / 总线带宽 | **`TP=8`** 延迟 / 总线带宽 | 主导瓶颈区间 |
+|---|---:|---:|---:|---|
+| **`8 KiB`**（`1×4096`） | `67.64 µs` / `0.12 GB/s` | `79.70 µs` / `0.15 GB/s` | `87.19 µs` / `0.16 GB/s` | **纯延迟受限** |
+| **`32 KiB`**（`4×4096`） | `67.59 µs` / `0.48 GB/s` | `78.31 µs` / `0.63 GB/s` | `85.69 µs` / `0.67 GB/s` | **纯延迟受限** |
+| **`64 KiB`**（`8×4096`） | `67.33 µs` / `0.97 GB/s` | `76.27 µs` / `1.29 GB/s` | `86.22 µs` / `1.33 GB/s` | **纯延迟受限** |
+| **`128 KiB`**（`16×4096`） | `67.61 µs` / `1.94 GB/s` | `81.03 µs` / `2.43 GB/s` | `84.52 µs` / `2.71 GB/s` | **纯延迟受限** |
+| **`512 KiB`**（`64×4096`） | `69.61 µs` / `7.53 GB/s` | `100.71 µs` / `7.81 GB/s` | `136.91 µs` / `6.70 GB/s` | 过渡区间 |
+| **`2 MiB`**（`256×4096`） | `102.04 µs` / `20.55 GB/s` | `147.42 µs` / `21.34 GB/s` | `207.07 µs` / `17.72 GB/s` | 带宽爬升 |
+| **`8 MiB`**（`1024×4096`） | `232.66 µs` / `36.06 GB/s` | `336.86 µs` / `37.35 GB/s` | `405.17 µs` / `36.23 GB/s` | 接近饱和 |
+| **`32 MiB`**（`4096×4096`） | `772.32 µs` / `43.45 GB/s` | `1103.61 µs` / `45.61 GB/s` | `1280.24 µs` / `45.87 GB/s` | **PCIe 带宽受限** |
+| **`64 MiB`**（`8192×4096`） | **`1474.22 µs` / `45.52 GB/s`** | **`2139.35 µs` / `47.05 GB/s`** | **`2472.94 µs` / `47.49 GB/s`** | **PCIe 带宽饱和** |
+
+### 量化算账：为什么不能在 PCIe 节点上盲目把小模型开到 `TP=8`？
+
+以 36 层的 `Qwen3-8B`（`hidden_size=4096` BF16，每层 Attention 与 MLP 末尾各做 1 次 AllReduce，共 **`72` 次 AllReduce/token**）为例：
+- 单卡 Decode（HIP Graph ON）实测 TPOT 约 **`19.9 ms`**（权重读取占主体）；
+- 如果切到 **`TP=2`** 并仅走默认 RCCL：`72 × 67.6 µs = 4.87 ms/token` 纯通信延迟（几乎相当于理想半卡权重读取 `~10 ms` 的一半）；改用上述 `aiter` 单阶段 IPC（`11.4 µs/次`）则可将该通信延迟压至约 **`0.82 ms/token`**；
+- 如果盲目切到 **`TP=8`** 并走 RCCL：`72 × 84.5 µs = 6.08 ms/token`，**纯通信等待时间已经超过 8 卡分片后的理想权重读取时间（`~2.5 ms`）**，端到端吞吐与延迟均会恶化。
+
+针对 MoE 的 **EP All-to-All**，通信流同样受 PCIe 带宽与同步延迟约束；排查时应结合 `hipprof --hip-trace` 识别计算与通信之间的串行空白，优先采用微批次双流拆分（Overlap）或与 RMSNorm 融合（如 `aiter.fused_allreduce_rmsnorm`）。
+
+---
+
+## 6. 复现命令
 
 ```bash
-# 1. HIP Graph ON vs OFF 对比（BW100 必须加 --page-size 64）
+# 1. Qwen3-8B 单卡 HIP Graph ON vs OFF（BW100 必须加 --page-size 64）
 python3 -m sglang.benchmark.one_batch \
   --model-path /models/Qwen3-8B --page-size 64 \
   --batch-size 1 8 16 --input-len 512 --output-len 64 --mem-fraction-static 0.85
 
-python3 -m sglang.benchmark.one_batch \
-  --model-path /models/Qwen3-8B --page-size 64 --disable-cuda-graph \
-  --batch-size 1 8 16 --input-len 512 --output-len 64 --mem-fraction-static 0.85
-
-# 2. 抓包并用仓库脚本自动分类聚合
+# 2. Qwen3-8B 抓包并用仓库脚本自动分类聚合
 export SGLANG_TORCH_PROFILER_DIR=./prof
 python3 -m sglang.benchmark.one_batch \
   --model-path /models/Qwen3-8B --page-size 64 --disable-cuda-graph \
   --batch-size 16 --input-len 512 --output-len 16 --profile --profile-filename-prefix qwen3_b16
 python3 experiments/parse_sglang_trace.py ./prof/qwen3_b16*_prefill.trace.json.gz ./prof/qwen3_b16*_decode.trace.json.gz
+
+# 3. 多卡 RCCL AllReduce 基准（TP=2/4/8）
+HIP_VISIBLE_DEVICES=0,1 torchrun --nproc_per_node=2 experiments/advanced/15_rccl_allreduce_bench.py --out-json exp15_rccl_tp2.json
+HIP_VISIBLE_DEVICES=0,1,2,3 torchrun --nproc_per_node=4 experiments/advanced/15_rccl_allreduce_bench.py --out-json exp15_rccl_tp4.json
+HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 torchrun --nproc_per_node=8 experiments/advanced/15_rccl_allreduce_bench.py --out-json exp15_rccl_tp8.json
 ```

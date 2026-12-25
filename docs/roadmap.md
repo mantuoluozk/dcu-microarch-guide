@@ -8,7 +8,8 @@
 - **发布面向 AI Agent 的微架构约束卡**：上线 [自动优化闭环与诊断决策树](05-modeling/auto-analysis.md) 及机器可读 [`dcu-arch-profile.yaml`](/data/dcu-arch-profile.yaml)，沉淀 G1–G8 硬红线与四步验证门禁。
 - **第四部分全流程实机压测与 E10 落地（BW100 空闲卡实测）**：
   - [E10](labs/lab10-triton-gemm-tuning.md)：完成 `Qwen3-8B` 真实 Prefill/Decode Shape 的 Triton 3.6.0 与 `rocBLAS` 消融（Prefill 提速 43.8% 至 `130 TFLOPS`，Decode 窄块提速 `2.09×`，实证两段式 Split-K 规约开销陷阱），附独立 PMC 与 `diagnose_kernel.py` 诊断；
-  - [4.1](llm-opt/01-framework-profiling.md)：完成 SGLang 0.5.18 运行 `Qwen3-8B`（BF16）的 HIP Graph ON vs OFF 压测（Decode TPOT 提速 `1.45× ~ 1.95×`）与 `parse_sglang_trace.py` 真实热点拆解，验证 `gfx936` `--page-size 64` 硬约束；
+  - [4.1](llm-opt/01-framework-profiling.md)：完成 SGLang 0.5.18 运行 `Qwen3-8B`（BF16）的 HIP Graph ON vs OFF 压测（Decode TPOT 提速 `1.45× ~ 1.95×`）、`Qwen3.6-35B-A3B` MoE（TP=2）混合线性注意力热点拆解（Decode GPU Busy 仅 `12.2%`、路由对齐占 `22.9%`），以及 BW100 PCIe 节点 `TP=2/4/8` RCCL AllReduce 基准与 `aiter` 单阶段 IPC 对比；
+  - [Agent Skill](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/skills/dcu-kernel-opt/SKILL.md)：打包仓库级 `skills/dcu-kernel-opt/SKILL.md`，可直接加载至 Antigravity / Claude Code / Codex 等 Agent 工具；
   - [4.2](llm-opt/02-gemm-and-moe.md)：完成 `lightop.gemm_w8a8_smooth` 实测（Prefill `464.9 TOPS` / `1.77×`，Decode `B=1` `1.70×`）与 `lightop.m_grouped_bf16_gemm_nt_masked` MoE Grouped GEMM 实测（`2.97× ~ 3.75×`）；
   - [4.3](llm-opt/03-attention-kvcache.md)：完成 Prefill FlashAttention-2 vs Eager（`S=4096` 提速 `11.96×`、省显存 `36.9×`）与 Decode PagedAttention 碎片页表带宽实测（`512 MiB` KV 达 `916.5 GB/s`），并修复 4.4 公式渲染。
 

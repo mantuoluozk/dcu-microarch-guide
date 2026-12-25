@@ -15,9 +15,9 @@ from pathlib import Path
 CATEGORY_RULES = [
     ("GEMM", ("cijk_", "gemm", "rocblas", "hipblas", "matmul", "splitk", "deepgemm", "scaled_mm", "opus")),
     ("MoE", ("moe", "grouped_gemm", "groupgemm", "fmoe", "topk")),
-    ("Attention", ("flash", "fmha", "attention", "paged_attention", "attn", "softmax")),
+    ("Attention", ("flash", "fmha", "attention", "paged_attention", "attn", "softmax", "gated_delta_rule", "causal_conv1d", "chunk_fwd_kernel", "recompute_w_u")),
     ("Norm/RoPE/Act", ("rms", "norm", "rotary", "rope", "silu", "swiglu", "gelu", "act_and_mul", "elementwise", "vectorized_elementwise")),
-    ("Comm", ("nccl", "rccl", "allreduce", "allgather", "alltoall", "reduce_scatter")),
+    ("Comm", ("nccl", "rccl", "allreduce", "allgather", "alltoall", "reduce_scatter", "cross_device_reduce")),
     ("KV/Memory", ("memcpy", "memset", "copy", "cat", "scatter", "gather", "index", "kv_cache", "reshape_and_cache", "store_kv")),
 ]
 

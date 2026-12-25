@@ -53,6 +53,12 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 矩阵块的乘加还有专门的指令路径，称为 **MMAC**（Matrix Multiply-Accumulate），见 [1.5 MMAC](mmac.md)。
 
+::: tip 写算子必知：VALU 上浮点计算与整数计算几乎不能“重叠隐藏”
+
+不少有其他 GPU 经验的读者会默认：循环里的整数地址计算（`IMAD` / `IADD`）可以藏在浮点 `FMA` 的执行空隙里“白嫖”。但在 **BW100（`gfx936`）** 上实测 `8× FP32 FMA`（`2.339 ms`）与 `8× INT32 IMAD`（`3.298 ms`）混跑，实测耗时 **`5.587 ms`**——相当于 **99.1% 完全串行**（`FMA + IADD` 也达 **98.1% 串行**）。因此写热循环时，要尽量把与线程无关的公共地址偏移提到循环外或交给 `SALU` / `SGPR`，不要指望 VALU 自动把整数开销隐藏掉。
+
+:::
+
 <MicroarchDiagram kind="compute" />
 
 ## 3. SIMT 与 SIMD 对应哪一层

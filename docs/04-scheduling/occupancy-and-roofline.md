@@ -41,6 +41,32 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 再把 Block 数换成 wave 数。每个 Block 有 256 个线程，按 Wave64 分组就是 4 个 wave。如果能驻留 4 个 Block，就有 `4 × 4 = 16` 个驻留 wave。**16 个 wave 都在 CU 上，是否意味着它们此刻都能执行加法？**
 
+::: info 先理清一个高频误区：单 CU 最多能同时“跑”几个 wave？（三层口径）
+
+初学者常看到硬件规格写着“40 wave/CU”，容易误以为同一时钟周期有 40 个 wave 同时在算。实际上必须分清三层数字（以下以 **BW100 / `gfx936`、DTK 26.04.1** 实测为例）：
+1. **同一拍真正发射执行：`4 wave/CU`**（1 个 CU 内 4 组 SIMD，每拍各发射 1 个 wave 的指令）。
+2. **硬件/KFD 标称驻留槽位：`40 wave/CU`**（`maxThreadsPerMultiProcessor = 2560`）。
+3. **当前软件栈实测驻留封顶：`32 wave/CU`（`2048 线程/CU`）**。实测极简 Kernel（`3 VGPR, 0 LDS`）时，无论是 HIP Occupancy API 还是硬件 `hw_id` 计数器，在 BW100 上都精确封顶在 `32 wave/CU`（`8 wave/SIMD`）。
+
+同样地，估算 VGPR 驻留也不能拍脑袋套用旧架构的 `256 KiB/SIMD`：1 个 VGPR 为 4 字节，单线程上限 `256 VGPR = 1 KiB`，单个满配 Wave64 占 `64 KiB`。在 BW100 上逐档扫描寄存器驻留台阶（`89→8w`、`105→7w`、`137→5w`、`256→3w/SIMD`），反推出的物理 VGPR 堆容量精确锁死在 **`192 KiB/SIMD`（`768 KiB/CU`）**。
+
+:::
+
+::: warning 警惕寄存器溢出（VGPR 溢进 Scratch，SGPR 溢进 VGPR）与 `__launch_bounds__` 陷阱
+
+- **VGPR 溢出到 Scratch 显存：** 当单线程需要的 VGPR 超过硬上限 **256** 时，编译器不会报错，而是静默把局部变量**溢出（Spill）到 Scratch 内存**（物理上落在 HBM 显存体系）。原本 1 周期的寄存器读写退化成几十到几百周期的 `scratch_load / scratch_store`——BW100 实测 `400` 累加器重度溢出后性能直接暴跌 **22.9×**（`10.53 → 0.46 TFLOPS`）。排查时第一时间盯紧 `.s` 元数据的 `.vgpr_spill_count` 或 `hipprof` 的 `scr` 列，**必须守住 `0` 溢出**。
+- **切忌盲目用 `__launch_bounds__` 强压寄存器换占用率：** 在 BW100 上对自然占用 `105 VGPR`（`7 blk/CU`，`10.47 TFLOPS`）的 Kernel 强行声明 `__launch_bounds__(256, 4..10)` 逼到 `8 blk/CU`，编译器被迫把 VGPR 砍到 `64 ~ 24` 并产生大量溢出，结果性能反跌 **18× ~ 36×**（跌至 `0.58 ~ 0.29 TFLOPS`）。
+- **SGPR 溢出到 VGPR 通道：** BW100 实测单 wave 的 SGPR 硬上限为 `.sgpr_count = 100`（用户可用 `96`），`93 → 100` 会触发 `32 → 28 wave/CU` 的占用率台阶；而且 SGPR 超限后**不进 Scratch 显存，而是溢出到 VGPR 通道**，会悄悄抬高 VGPR 用量。
+
+:::
+
+::: tip 别被“尾波浪费”和“64 CU 波量化”白白吃掉一半性能
+
+- **Block 大小务必取 `64`（Wave64）的整数倍：** 如果把 Block 设成 `65` 个线程，硬件仍必须分配 2 个 Wave64（128 个槽位），槽位利用率暴跌到 `50.78%`。BW100 实测 `block=65` 比 `block=64` 慢 **2.21×**，`block=129` 比 `block=128` 慢 **1.38×**。
+- **Grid 大小尽量对齐 CU 数的整数倍（Wave Quantization）：** BW100 有 `64 CU`。当每 CU 跑 1 个大 Block（`block=1024`）时，启动 `64` 个 Block 刚好 1 轮打完（实测 `0.228 ms`）；**仅仅多出 1 个 Block 变成 `65` 个**，最后 1 块就得单独再开一整轮波，实测耗时直接跳到 **`0.430 ms`（慢 `1.89×`）**！
+
+:::
+
 ::: tip 驻留上限、实际驻留、发射利用率各回答一个问题
 
 - **驻留上限**看资源允许多少 wave。假如一个 CU 的硬件最多支持 40 个 wave，当前 Kernel 的资源只允许 20 个，理论 Occupancy 就是 50%。E04 的横轴来自 HIP occupancy API。

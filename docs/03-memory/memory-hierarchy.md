@@ -142,7 +142,15 @@ if (t == 64) out[0] = tile[0];
 
 <MicroarchDiagram kind="pipeline" />
 
-同一 wave 内交换值还可以用 Shuffle，例如 `__shfl_down`。需要把 Block 内所有 wave 的结果汇总时，可以先各 wave 自己规约，再通过 LDS 和 Block 屏障合并。[E05 Wave Shuffle 实验](../labs/lab05-wave-shuffle-reduction.md)
+::: warning 避坑：LDS 双缓冲不是“开了必赚”——盯紧 32 KiB 驻留悬崖
+
+启用双缓冲会把每 Block 的 LDS 用量直接翻倍：`block_lds = stages × tile_size + fixed_workspace`。如果翻倍后越过了 **32 KiB**（单 CU 64 KiB 只能从 2 个 Block 跌成 1 个 Block）或把 VGPR 推到溢出，性能反而会倒退。在 **BW100（`gfx936`）** 的零溢出 FP32 GEMM 对照实测中：
+- 低寄存器的单缓冲 + Padding（`8.5 KiB` LDS、`66` VGPR、`7 blk/CU`）跑出 **`1.060 ms`（`8.10 TFLOPS`，最快）**；
+- 双缓冲恰好卡在 `32 KiB`（`2 blk/CU`）耗时 `1.949 ms`；而仅仅多加 `512 B` Padding 变成 `32.5 KiB`（`1 blk/CU`），即使零寄存器溢出，耗时也会立刻跳涨到 **`3.410 ms`（慢 `1.75×`）**。
+
+:::
+
+同一 wave 内交换值还可以用 Shuffle，例如 `__shfl_down`。需要把 Block 内所有 wave 的结果汇总时，可以先各 wave 自己规约，再通过 LDS 和 Block 屏障合并（BW100 实测 `Wave64 __shfl_down + LDS` 比纯 LDS 树规约快约 **1.81×**）。[E05 Wave Shuffle 实验](../labs/lab05-wave-shuffle-reduction.md)
 
 ## 5. 动手实战 · 看数据变多后加载何时变慢
 
@@ -180,7 +188,14 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 07_memory_latency_ladder.hip -o 07_me
 
 <MicroarchDiagram kind="swizzle" />
 
-[E02 的 BW100 对照](../labs/lab02-lds-bank-conflict.md)用 32 个 Bank 建模。对齐的 float 数组从 Bank 0 开始时，元素下标对 32 取余就得到 Bank 编号。行跨度为 32 时，第 0 列的下标是 0、32、64……全落在 Bank 0。每行多留一个位置（Padding）后，下标变成 0、33、66……依次落在 Bank 0、1、2。32 路布局的只读循环耗时约为 1 路的 3.97 倍，在这次测试中，Padding 和 XOR 两种布局的冲突计数都降到了 0。
+[E02 的 BW100 对照](../labs/lab02-lds-bank-conflict.md)用 32 个 Bank 建模。对齐的 float 数组从 Bank 0 开始时，元素下标对 32 取余就得到 Bank 编号。行跨度为 32 时，第 0 列的下标是 0、32、64……全落在 Bank 0。每行多留一个位置（Padding）后，下标变成 0、33、66……依次落在 Bank 0、1、2。32 路布局的只读循环耗时约为 1 路的 3.97 倍（高迭代压测下最高接近 9.84 倍），在这次测试中，Padding 和 XOR 两种布局的冲突计数都降到了 0。
+
+::: tip 两条很容易忽略的实测访存细节（BW100 `gfx936`）
+
+- **LDS 广播无冲突，且尽量用 `ds_read_b128`：** 当所有 lane 读**同一个 LDS 地址**时，硬件走 Broadcast 路径，实测与无冲突完全持平；同时把每次 LDS 读取从 32-bit（`ds_read_b32`）加宽到 128-bit（`ds_read_b128`），BW100 实测片上聚合带宽可从 `3.92 TB/s` 跃升至 **`18.39 TB/s`（快 `4.69×`）**。
+- **保护 8 MiB L2，避免流式冷数据冲刷热点：** 当 Kernel 一边反复复用小块热点（如 `2 MiB` 激活/查找表），一边顺序流式扫描远大于 L2 的大权重（如 `64 MiB`）时，普通加载会把热点挤出 L2（BW100 实测耗时翻倍：`0.205 → 0.408 ms`）。对只用一次的大权重改用 `__builtin_nontemporal_load`（编译器生成带 `glc slc` 提示的 `global_load_dwordx4`），实测可将耗时拉回 **`0.326 ms`（提速 `1.25×`）**。
+
+:::
 
 ### 把访存分析用回残差加法
 

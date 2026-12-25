@@ -112,7 +112,7 @@ export default defineConfig({
             items: [
               { text: 'E08 · 融合 RMSNorm', link: '/labs/lab06-triton-lightop-rmsnorm' },
               { text: 'E09 · GEMM 计时与 PMC', link: '/labs/lab07-triton-gemm-vs-rocblas' },
-              { text: 'E10 · GEMM 调优（待补充）', link: '/labs/lab10-triton-gemm-tuning' }
+              { text: 'E10 · 推理 Shape GEMM 调优', link: '/labs/lab10-triton-gemm-tuning' }
             ]
           }
         ]

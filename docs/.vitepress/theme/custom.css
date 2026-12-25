@@ -88,12 +88,7 @@
 }
 
 /* Upcoming / TODO chapters: muted gray to contrast cleanly with completed chapters */
-.VPSidebarItem.is-link > .item > a.link[href*="auto-analysis"] .text,
-.VPSidebarItem.is-link > .item > a.link[href*="03-isa-and-sim"] .text,
-.VPSidebarItem.is-link > .item > a.link[href*="lab10-triton-gemm-tuning"] .text,
-.VPSidebarItem.is-link > .item > a.link[href*="framework-profiling"] .text,
-.VPSidebarItem.is-link > .item > a.link[href*="gemm-and-moe"] .text,
-.VPSidebarItem.is-link > .item > a.link[href*="attention-kvcache"] .text {
+.VPSidebarItem.is-link > .item > a.link[href*="03-isa-and-sim"] .text {
   color: var(--vp-c-text-3) !important;
   opacity: 0.65;
 }
@@ -167,20 +162,30 @@ mjx-container {
   padding: 0;
 }
 .part-one .vp-doc h1 ~ .custom-block.info > ul > li {
-  display: grid;
-  grid-template-columns: 7em minmax(0, 1fr);
-  gap: 12px;
+  display: block;
   margin: 0;
-  padding: 7px 0;
+  padding: 7px 0 7px 8.5em;
   line-height: 1.65;
+}
+.part-one .vp-doc h1 ~ .custom-block.info > ul > li > strong:first-child {
+  display: inline-block;
+  width: 7.5em;
+  margin-left: -8.5em;
+  margin-right: 1em;
+  vertical-align: top;
+  color: var(--vp-c-text-1);
 }
 .part-one .vp-doc h1 ~ .custom-block.info > ul > li + li {
   border-top: 1px solid var(--vp-c-divider);
 }
 @media (max-width: 540px) {
   .part-one .vp-doc h1 ~ .custom-block.info > ul > li {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
+    padding-left: 0;
+  }
+  .part-one .vp-doc h1 ~ .custom-block.info > ul > li > strong:first-child {
+    display: block;
+    width: auto;
+    margin: 0 0 2px;
   }
 }
 
@@ -195,6 +200,11 @@ mjx-container {
   display: list-item;
   border-top: none;
   padding: 2px 0;
+}
+.part-one .vp-doc h2 ~ .custom-block.info > ul > li > strong:first-child {
+  display: inline;
+  width: auto;
+  margin: 0;
 }
 
 /* Part one opens each lesson with a question and uses the same exercise layout. */

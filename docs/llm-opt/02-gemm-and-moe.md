@@ -1,48 +1,79 @@
 # 4.2 GEMM、量化与 MoE 算子微架构优化
 
-线性层 GEMM 与 MoE Grouped GEMM 是大模型推理中计算量与权重访存量的绝对大户。本节结合第一部分沉淀的 BW100（`gfx936`）实测红线，拆解 Prefill、Decode 量化以及 MoE 稀疏路由三类场景的优化要点。
+[4.1 的真实 `Qwen3-8B` 抓包](01-framework-profiling.md) 证实：无论 Prefill（`79.2%`）还是 Decode（`70.6%`），矩阵乘法都是绝对第一耗时大户。本节结合 BW100（`gfx936`）实机压测数据，拆解 **Prefill vs Decode 分块策略**、**W8A8 INT8 量化收益** 与 **MoE Grouped GEMM** 三大核心战场。
 
 ---
 
 ## 1. Prefill 大 `M` GEMM vs Decode 小 `M` GEMM
 
-根据 [1.4 Roofline 对照](../04-scheduling/occupancy-and-roofline.md#_6-5-roofline-模型与-bw100-对照) 与 [1.5 Tiled GEMM 解剖](../02-compute/mmac.md#_3-从读取-tile-到写回结果)，同一线性层在两个阶段必须采用不同策略：
+根据 [1.4 Roofline 对照](../04-scheduling/occupancy-and-roofline.md#_6-5-roofline-模型与-bw100-对照) 与 [E10 推理 Shape 实测](../labs/lab10-triton-gemm-tuning.md)，同一线性层在两个阶段必须采用完全不同的微架构策略：
 
 | 优化维度 | Prefill（大 `M`，Compute-bound） | Decode（小 `M`，Memory-bound） |
 |---|---|---|
-| **Tile 切分** | 采用大块（如 `128×128×32`），最大化 HBM/LDS 数据复用与波内 MMAC 累加器 ILP | 采用窄 `BM`（如 `16` 或 `32`），避免 [1.5 第 10 节](../02-compute/mmac.md#mmac-in-llm) 中 `16×16` 块行槽位大面积零填充 |
-| **防 64 CU 波量化** | 输出块通常远大于 64（如 `4096³` 为 1024 块），尾波占比低 | 输出块数极易跌破 64 或略高于 64（触发 1.4 实测的 **`1.89×`** 尾波惩罚），需启用 **Split-K** 沿 `K` 维拆分并行度，再做轻量归约 |
-| **L2 与 LDS 策略** | 调整 `GROUP_M` 提升 8 MiB L2 复用（E09 实测 TCC 命中率 `75.0% → 86.6%`）；双缓冲严控 `≤ 32 KiB` 防 `1.75×` 悬崖，XOR Swizzle 消 Bank Conflict | 权重几乎只用一次，重点追求合并 128-bit 读取逼近 BW100 `1.29 ~ 1.37 TB/s` 带宽，必要时用非临时加载（`glc slc`）防止冷权重驱逐 L2 中的热激活 |
-| **寄存器约束** | 宁可用较高 VGPR（如 `rocBLAS 212 VGPR`）换取充分的寄存器分块，严守 `scr == 0`，禁用盲目 `__launch_bounds__` | 同样严守 `scr == 0`，减少循环内复杂整数地址计算 |
+| **Tile 切分** | 大分块（`rocBLAS` 命中 `256×256×32`，Triton 调优至 `128×256×64`），最大化 HBM/LDS 复用与 MMAC ILP | 窄 `BM/BN` + 大 `BK`（`rocBLAS` 命中 `32×16×256` / `64×16×128`；Triton 从 `128×128×32` 改 `16×64×64` 立提 **`2.09×`**） |
+| **防 64 CU 空转与波量化** | 输出块远大于 64，尾波可忽略 | `128×128` 在 `16×4096×4096` 上仅 32 块（半卡空转）；若用 Split-K 切大并行度，必须避免两段式独立规约 Kernel 的额外启动开销（见 [E10 实测](../labs/lab10-triton-gemm-tuning.md)） |
+| **L2 与 LDS 策略** | `GROUP_M=8` 保 L2（E09 命中率 `75.0% → 86.6%`）；双缓冲严控 `≤ 32 KiB` 防 `1.75×` 悬崖，XOR Swizzle 消 Bank Conflict | 权重只读一次，重点跑满合并 128-bit 带宽（`rocBLAS` 达 `1068 ~ 1228 GB/s`），冷权重可考虑非临时加载（`glc slc`） |
+| **寄存器约束** | 严守 `scr == 0`，宁可用较高 VGPR 换更强寄存器分块，禁用盲目 `__launch_bounds__` | 同样严守 `scr == 0`，减少循环内逐线程整数运算 |
 
 ---
 
-## 2. 低比特量化（W8A8 / W4A16 / FP8）的微架构权衡
+## 2. BW100 实测：W8A8 INT8 量化 GEMM vs BF16
 
-在 Decode 阶段，权重读取受限于 HBM 带宽，采用低比特权重可直接把 HBM 搬运量压缩为 FP16 的 `1/2`（INT8/FP8）或 `1/4`（INT4）。但量化在 DCU 上必须同步核对两条实测约束：
+BW100（`gfx936`）原生支持 **INT8 `16×16×32` MMAC**（持续发射峰值 **`662.75 TOPS`**，为 FP16/BF16 `331 TFLOPS` 的 `2×`），同时 INT8 权重将 Decode 阶段的 HBM 读取量减半。
 
-1. **硬件原生指令支持边界（跨代差异）**：
-   - **BW100（`gfx936`）**：支持原生 **INT8 `16×16×32` MMAC**（实测 **`662.75 TOPS`**，为 FP16 的 `2×`），适合 W8A8 推理（如 `lightop.gemm_w8a8_asm`）；但 **`gfx936` 不支持原生 FP8 MMAC**。
-   - **BW1100（`gfx938`）**：新增原生 **FP8 `v_mmac_f32_16x16x32_fp8_fp8`**（注意编译器若未识别对应 builtin 需通过内联汇编调用并逐项校验）与 INT4 路径。
-2. **W4A16 / W8A16 反量化与 VALU 串行竞争**：
-   - 仅权重量化（W4A16）在计算前需要把打包的 INT4 权重解包并反量化回 FP16 再送入 MMAC。
-   - 结合 [1.2 实测红线](../02-compute/cu-and-simt.md#cu-内各路径做什么)，BW100 的 VALU 浮点与整数指令 **99.1% 串行执行**。如果解包时的位移、掩码、整数转浮点与缩放乘法生成过长的 VALU 指令序列，反量化开销会反噬 HBM 带宽省下来的时间。
-   - **工程解法**：离线对权重矩阵做与 MMAC Lane 布局对齐的 **预重排（Pre-shuffle / Weight Packing）**，使设备端能用极少数 128-bit 加载与打包位运算直接解包到目标 VGPR，并与后续 MMAC 流水交错。
+在 BW100 空闲单卡（`DTK 26.04.1`、`lightop 0.6.0`、`PyTorch 2.11.0`，`2026-12-25`）上，对比 **`PyTorch BF16 (rocBLAS)`** 与 **`lightop.gemm_w8a8_smooth`（SmoothQuant per-token / per-channel INT8，全部通过 FP32 参考对拍 `max_err ≤ 0.002`）**：
+
+| 推理场景与形状（`M×N×K`） | BF16 (`rocBLAS`) 耗时 | BF16 算力 / 带宽 | **W8A8 (`lightop`) 耗时** | **W8A8 算力 / 带宽** | **相对 BF16 加速比** |
+|---|---:|---|---:|---|---:|
+| **Prefill `4096×4096×4096`** | `0.5225 ms` | `263.1 TFLOPS` | **`0.2956 ms`** | **`464.92 TOPS`** | **`1.77×`** |
+| **Prefill `2048×4096×4096`** | `0.2632 ms` | `261.1 TFLOPS` | **`0.1489 ms`** | **`461.53 TOPS`** | **`1.77×`** |
+| **Prefill `2048×12288×4096`** | `0.7794 ms` | `264.5 TFLOPS` | **`0.4851 ms`** | **`425.01 TOPS`** | **`1.61×`** |
+| **Decode `1×4096×4096`** | `0.0341 ms` | `985.2 GB/s` | **`0.0200 ms`** | `839.3 GB/s` (16 MiB) | **`1.70×`** |
+| **Decode `8×4096×4096`** | `0.0320 ms` | `1052.5 GB/s` | **`0.0225 ms`** | `749.4 GB/s` | **`1.42×`** |
+| **Decode `16×4096×4096`** | `0.0315 ms` | `1073.0 GB/s` | **`0.0249 ms`** | `681.9 GB/s` | **`1.27×`** |
+| **Decode `64×4096×4096`** | `0.0401 ms` | `53.5 TFLOPS` | **`0.0237 ms`** | **`90.48 TOPS`** | **`1.69×`** |
+
+### 实机踩坑与工程边界（含跨代与反量化差异）
+
+1. **Prefill 端到端算力突破 `464.9 TOPS`**：`lightop.gemm_w8a8_smooth` 底层加载专为 `gfx936` 调优的汇编内核 `Cijk_Alik_Bljk_I8II_BH_MT256x256x128_..._Squant`（小形状自动切换 `MT64x64x128`），达到 BW100 INT8 理论指令峰值（`662.75 TOPS`）的 **70.1%**，在 Prefill 与 Decode `B=1/64` 上均取得 **`1.61× ~ 1.77×`** 真实提速。
+2. **算子库架构与形状覆盖边界（实测验证）**：
+   - `aiter.gemm_a8w8_opus` 在 BW100 上显式报错仅支持 `gfx938 / gfx946`（跨代算子，不可在 `gfx936` 调用）；
+   - `lightop.gemm_w8a8_smooth` 要求权重 `b` 为列主序非连续张量（`(K, N)`），且本次镜像在 `16×12288×4096` 形状未匹配到平滑量化实现——上线量化模型前必须逐形状实测覆盖率。
+3. **W4A16 仅权重量化的 VALU 反量化约束**：
+   - 结合 [1.2 实测红线](../02-compute/cu-and-simt.md#cu-内各路径做什么)，BW100 上 VALU 浮点与整数指令 **99.1% 串行执行**。W4A16 虽把权重 HBM 搬运量再减半，但必须在离线阶段做与 MMAC 布局匹配的 **权重预重排（Pre-shuffle，如 Marlin 重排）**，避免在线位解包把 VALU 堵死。
+   - **原生 FP8 跨代边界**：BW100（`gfx936`）不支持原生 FP8 MMAC；跨代至 BW1100（`gfx938`）后方支持 `v_mmac_f32_16x16x32_fp8_fp8`。
 
 ---
 
-## 3. MoE Grouped GEMM 的三大微架构瓶颈
+## 3. BW100 实测：MoE Grouped GEMM vs 逐专家循环
 
-MoE 层把一批 token 按门控路由分发给少数激活专家，典型内核如 `lightop.m_grouped_bf16_gemm_nt_masked`。相比普通 Dense GEMM，它额外面临三个底层问题：
+在 MoE 层中，若对激活的每个专家依次调用普通 `torch.matmul`，会触发多达数十次小 Kernel 启动（每次均伴随启动开销与小 Grid 空转）。在 BW100 空闲单卡（`2026-12-25`）上模拟 MoE 专家投影（`E = 64` 专家，`top_k = 8`，`K = 2048`，`N = 1536`，BF16，已完成按专家分组重排），对比 **逐专家循环（Naive Loop）** 与 **`lightop` 单次启动 Grouped GEMM**：
 
-1. **避免波内分支发散**：如 [1.2 第 4 节](../02-compute/cu-and-simt.md#一个-wave-怎么执行)所述，绝不能让同一 Wave64 内的线程按不同专家 ID 走分支跳往不同权重矩阵；必须先通过 **Token 分组重排（Permute / Sort by Expert）** 将同一专家的 token 聚合为连续行块。
-2. **专家负载不均与极小 `M_e`**：每个专家分到的 token 数 `M_e` 往往很小且分布不均（尤其 Decode 阶段许多专家只有 1–8 个 token）。如果为每个专家单独发起一次小 GEMM Launch，会瞬间撞上 `~3 µs/次` 启动开销；必须采用 **Single-Launch Grouped GEMM（Persistent Tile 调度）**，单次 Kernel 启动内由各 Block 动态领取不同专家的输出 Tile。
-3. **动态偏移与 SGPR/VALU 开销**：各专家的起始行偏移与权重指针存储在索引表中，Block 读取专家元数据时应尽量通过标量访存（`s_load` → SGPR）全波共享，避免 64 个 lane 各自用 VGPR 重复寻址。
+| 输入 Token 数（路由总行数 / 激活专家数） | Naive 逐专家循环 | **`lightop.m_grouped_bf16_gemm_nt_masked`** | Masked 算力 / 误差 | **加速比** |
+|---|---:|---:|---|---:|
+| **Decode `1` token**（8 行 / 8 专家） | `0.2394 ms` | **`0.0796 ms`** | `0.6 TFLOPS` (`err=0.0`) | **`3.01×`** |
+| **Decode `8` tokens**（64 行 / 64 专家） | `1.9001 ms` | **`0.5064 ms`** | `0.8 TFLOPS` (`err=0.0001`) | **`3.75×`** |
+| **Decode `16` tokens**（128 行 / 64 专家） | `1.8635 ms` | **`0.5080 ms`** | `1.6 TFLOPS` (`err=0.0005`) | **`3.67×`** |
+| **Decode `64` tokens**（512 行 / 64 专家） | `1.8927 ms` | **`0.5123 ms`** | `6.3 TFLOPS` (`err=0.0005`) | **`3.69×`** |
+| **Prefill `512` tokens**（4096 行 / 64 专家） | `1.8862 ms` | **`0.5431 ms`** | `47.5 TFLOPS` (`err=0.001`) | **`3.47×`** |
+| **Prefill `2048` tokens**（16384 行 / 64 专家） | `1.9023 ms` | **`0.6402 ms`** | **`160.8 TFLOPS`** (`err=0.0`) | **`2.97×`** |
+
+### 实测暴露的两条 MoE 底层铁律
+
+1. **逐专家循环完全卡死在启动与小 Grid 开销上**：只要 64 个专家全部激活，无论 `tokens = 8`（64 行）还是 `tokens = 2048`（16384 行），逐专家循环的耗时都死死钉在 **`1.86 ~ 1.90 ms`**（约 `30 µs/专家 × 64`）。使用单次启动的 `m_grouped_bf16_gemm_nt_masked`（底层加载 `DEEPGEMM_BF16_F16_PERCHANNEL_ASM_TN_MT256x256x64_WGM8_GROUPGEMM_MASKED`）后，全区间稳定提速 **`2.97× ~ 3.75×`**，且因为固定形状掩码特性，**天然兼容 Decode HIP Graph 捕获**。
+2. **Contiguous Grouped GEMM 必须配合 `moe_align_block_size` 对齐填充（Gate 1 实测教训）**：同期测试 `lightop.m_grouped_w16a16_gemm_nt_contig_asm`（底层为 `MT256X256X64` 汇编内核）发现：未按专家块粒度对齐填充时（`tokens = 1..512`），尽管单次跑得很快（`0.12 ms`），但数值对拍失败（`max_err = 0.26 ~ 0.37`）；仅当每专家行数严格对齐到 `256`（`tokens = 2048`，每专家 256 行）时方通过零误差校验（`err = 0.0`，`0.7543 ms`，加速 `2.52×`）。这印证了推理框架在调用 Contiguous Grouped GEMM 前必须先执行 **Token 分组重排 + 块对齐填充**（如 `lightop.moe_align_block_size`）。
 
 ---
 
-## 4. 后续实机验证清单（待补充 BW100 压测数据）
+## 4. 复现命令与源码
 
-- [ ] **E10 Triton GEMM 调优与 `lightop` 对比**：补齐 `4096³` 与典型 Decode 小 `M`（`M = 1, 8, 16, 64`）形状下 `rocBLAS` / `lightop` / `Triton` 的无 profiler 计时、`.s` 与 PMC 消融。
-- [ ] **W8A8 / W4A16 量化对照**：量化实测带宽收益与 VALU 反量化占比。
-- [ ] **MoE Grouped GEMM 拆解**：统计真实 MoE 模型路由分布下的专家尾波浪费与融合收益。
+```bash
+cd experiments
+unset ROCBLAS_TENSILE_LIBPATH
+# W8A8 INT8 vs BF16 压测
+python3 advanced/14_w8a8_int8_gemm_bench.py --out-json exp42_w8a8_results.json
+# MoE Grouped GEMM vs Naive 循环压测
+python3 advanced/12_moe_grouped_gemm_bench.py --out-json exp42_moe_results.json
+```
+
+源码路径：[14_w8a8_int8_gemm_bench.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/14_w8a8_int8_gemm_bench.py) · [12_moe_grouped_gemm_bench.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/12_moe_grouped_gemm_bench.py)

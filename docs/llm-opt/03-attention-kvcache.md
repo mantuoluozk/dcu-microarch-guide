@@ -1,46 +1,67 @@
 # 4.3 Attention 与 KV Cache 访存优化
 
-在长上下文与高并发大模型推理中，Attention 的瓶颈随阶段剧烈切换：Prefill 阶段需要在高计算密度下消除 $O(S^2)$ 中间注意力矩阵的 HBM 读写；Decode 阶段则需要从离散分页的 KV Cache 中高效率拉取长历史序列，是纯粹的 HBM 带宽与非规则访存挑战。
+在长上下文与高并发大模型推理中，Attention 在两个阶段的硬件挑战截然不同：Prefill 阶段核心在于通过分块片上融合消除 $O(S^2)$ 中间注意力矩阵的 HBM 往返与显存爆炸；Decode 阶段则是纯粹的 HBM 带宽与离散分页（Paged KV Cache）访存优化。
+
+本节以 `Qwen3-8B` 几何配置（GQA `num_q_heads = 32`, `num_kv_heads = 8`, `head_dim = 128`, BF16）在 BW100 空闲单卡（`2026-12-25`，`DTK 26.04.1`，`flash_attn 2.8.4`）上完成实测与微架构剖析。
 
 ---
 
-## 1. Prefill：FlashAttention 的片上融合与三项微架构抓手
+## 1. Prefill 实测：FlashAttention-2 vs Eager Attention
 
-标准非融合 Attention 需要把 `S × S` 的 `QK^T` 分数矩阵与 Softmax 概率矩阵反复写回 HBM，当上下文长度 `S = 8192` 或 `32768` 时，中间流量与显存占用会直接失控。FlashAttention 将 `Q × K^T → Online Softmax → P × V` 融合成单个分块 Kernel，在 DCU 上直接对应第一部分的全部核心机制：
+标准非融合 Attention 需要把 `S × S` 的分数矩阵与 Softmax 概率矩阵反复写回 HBM；FlashAttention-2 将 `Q×K^T → Online Softmax → P×V` 全部留在片上 LDS 与 VGPR 内完成（规约走 Wave64 Shuffle/DPP，`exp` 走 SFU，矩阵乘走 `v_mmac`）。
 
-1. **两次 MMAC 与寄存器布局衔接**：
-   - 第一步 `S_tile = Q_tile × K_tile^T` 通过 `v_mmac` 算出的结果保存在各 lane 的 FP32 累加器 VGPR 中；
-   - Online Softmax 就地计算行最大值 `m` 与指数和 `l` 后，需要将概率块 `P_tile` 重新转为 FP16 并按第二次 `v_mmac`（`P_tile × V_tile`）的输入 Lane 布局打包。若能通过寄存器级布局对齐减少经由 LDS 中转重排的次数，可显著降低 `SQ_WAIT_INST_LDS`。
-2. **Online Softmax 规约：Wave Shuffle + SFU**：
-   - 每个 `K/V` 分块迭代都要做一次行级 `max` 与 `sum` 规约，属于典型的高频小行宽规约。结合 [1.3 与 E05](../03-memory/memory-hierarchy.md#区分三种等待)，应优先使用 Wave64 寄存器级 `__shfl_down` / DPP 完成波内规约，避免在热循环内引入多余的 LDS 读写与 `s_barrier`。
-   - Softmax 中的 `exp` 走 SFU 特殊函数路径（常用以 2 为底的快速指数 `exp2` 配合缩放因子 `1/sqrt(d) * log2(e)` 减少指令数）。
-3. **LDS 32 KiB 台阶与 VGPR 零溢出**：
-   - FlashAttention 需要同时维护 `O` 累加器、`m`/`l` 统计量以及 `K/V` 双缓冲 Tile，VGPR 压力极高。必须严格遵守 [Agent 约束卡](../05-modeling/auto-analysis.md) 中的 **G1（`scr == 0`）** 与 **G4（LDS 不盲目越过 32 KiB 悬崖）**，用 XOR Swizzle 替代 Padding 节省 LDS 空间。
+BW100 单卡实测结果（`B = 1, Hq = 32, Hkv = 8, D = 128, BF16, causal = True`，全部通过数值误差校验）：
 
----
+| 上下文长度 `S` | Eager 耗时 / 峰值显存 | **FlashAttention-2 耗时** | **FA2 算力 (TFLOPS)** | **FA2 峰值显存** | **加速比 / 显存压缩** | 最大误差 |
+|---:|---|---:|---:|---:|---|---:|
+| **512** | `0.4004 ms` / `130.2 MiB` | **`0.1120 ms`** | `19.17` | `10.1 MiB` | **`3.58×`** / 省 `12.9×` | `0.00098` |
+| **2048** | `4.6166 ms` / `1392.0 MiB` | **`0.5021 ms`** | `68.43` | `80.3 MiB` | **`9.19×`** / 省 `17.3×` | `0.00098` |
+| **4096** | `17.6698 ms` / `5328.0 MiB` | **`1.4770 ms`** | `93.05` | `144.5 MiB` | **`11.96×`** / 省 **`36.9×`** | `0.00195` |
+| **8192** | —（超 20 GiB 显存） | **`4.8163 ms`** | **`114.15`** | `257.0 MiB` | 长上下文唯一可行路径 | — |
 
-## 2. Decode：PagedAttention 与 KV Cache 访存优化
-
-Decode 阶段每次查询 `Q` 只有 1 个 token，需要扫描整个历史长度 `S_kv` 的 Key 与 Value 缓存。举例计算数量级：假设 GQA 8 个 KV Head、Head Dim `128`、FP16（每元素 2 B）、单请求上下文 `S_kv = 8192`、并发 `Batch = 16`：
-- 仅单层单步解码需要读取的 KV Cache 字节数就高达 `16 × 2 (K+V) × 8 × 128 × 8192 × 2 B = 512 MiB`；
-- 按 BW100 实测有效显存带宽 `~1.3 TB/s` 计算，仅单层 KV 读取下限就约 `0.39 ms`，此时算子几乎 100% 为 **HBM 带宽受限（Memory-bound）**。
-
-在 PagedAttention（将 KV Cache 按固定 Block/Page 大小离散分配）中，微架构优化聚焦四个问题：
-
-1. **消除非合并访存（Coalescing）与拉满 128-bit 宽加载**：
-   - 如 [E01 实测](../labs/lab01-memory-coalescing.md)所示，跨步访问会让 BW100 带宽从 `1367 GB/s` 暴跌至 `33.6 GB/s`。KV Cache 的内存排布必须让同一 Wave64 内的相邻 lane 沿最内层连续维度（通常是 `head_dim` 切片或打包的 `x` 维）发出对齐的 `128-bit`（`float4` / 8×FP16）连续读取。
-2. **解决长上下文单请求并发不足（Split-KV / FlashDecoding）**：
-   - 当 `Batch` 很小（如 `Batch = 1 ~ 4`）且 KV Head 数很少（如 GQA `num_kv_heads = 4` 或 `8`）时，若按 `(Batch, num_kv_heads)` 派发 Block，总 Block 数只有 `4 ~ 32` 个，连 BW100 的 **64 个 CU** 都铺不满，导致严重的算力与带宽空置。
-   - **解法**：沿序列长度 `S_kv` 维度做 **Split-KV（FlashDecoding）**，把长历史切成多段分给 64 个 CU 并行读取并计算局部注意力，最后用一个轻量规约 Kernel 合并各段的 `(O, m, l)`。
-3. **利用 GQA 复用与 L2 缓存局部性**：
-   - GQA 中多个 Query Head（如 8 个 Q Head）共享同一份 KV Head。将共享同一 KV Head 的多个 Q Head 安排在**同一个 Block / 同一个 CU** 内联合计算，可直接复用已读入寄存器或 8 MiB L2 的 KV 数据，把 KV 的 HBM 读取量降低数倍（甚至可在大组比 GQA 中把 Decode Attention 转化为小规模 MMAC 计算）。
-4. **KV Cache 量化（FP8 / INT8）**：
-   - 将 KV Cache 压缩为 8-bit 可直接减半 HBM 读写量；在 BW100（`gfx936`）上使用 INT8/FP8 KV Cache 时，同样要遵循 1.2 的 VALU 串行红线，将反量化缩放与类型转换指令尽量精简并向量化打包。
+**微架构解读**：
+- 在 `S = 4096` 时，Eager Attention 仅中间注意力矩阵就吃掉 `5.33 GiB` 显存且耗时 `17.67 ms`，而 FlashAttention-2 将峰值显存压缩至 `144.5 MiB`（省 **`36.9×`**）并提速 **`11.96×`**；
+- 到 `S = 8192` 时，FA2 在因果掩码下达到 **`114.15 TFLOPS`**（因包含 Online Softmax SFU 指数与规约开销，稳态低于纯 GEMM 的 `260 TFLOPS`）。
 
 ---
 
-## 3. 后续实机验证清单（待补充 BW100 压测数据）
+## 2. Decode 实测：PagedAttention 离散 KV 带宽与 `page_size = 64` 红线
 
-- [ ] **Prefill FlashAttention**：在 BW100 上对比不同 `head_dim (64/128)` 与长上下文 `S = 4096 / 16384` 的 `lightop` / Triton 实现，导出 `.s` 核对 `v_mmac`、`scr` 与 `s_barrier` 数量。
-- [ ] **Decode PagedAttention / FlashDecoding**：测量不同 Page Size、Split-KV 切分数与 GQA 组比下的实际 HBM 有效带宽（对比 BW100 `1.367 TB/s` 基线）。
-- [ ] **稀疏注意力（Sparse Attention）**：针对非规则块索引访存，评估波内负载均衡与 L2 命中率。
+Decode 阶段每步只查询 1 个新 token，却要完整扫描全部历史 KV Cache。举例核算 `B = 16, S_kv = 8192, Hkv = 8, D = 128, BF16`：单层单步需读取 `16 × 2 × 8 × 128 × 8192 × 2 B = 512 MiB` KV 数据，按 BW100 `1.29 ~ 1.37 TB/s` 理论读取上限，耗时下限约 `0.38 ~ 0.40 ms`，属于纯粹的 **HBM 带宽受限（Memory-bound）** 算子。
+
+在 BW100 上使用 `flash_attn.flash_attn_with_kvcache` 构造**随机打乱的离散页表（`block_table`，`page_size = 64`）**模拟真实服务碎片化后的 PagedAttention 读取，实测有效 KV 带宽：
+
+| Batch Size `B` | 历史长度 `S_kv` | KV 读取总量 (MiB) | BW100 实测耗时 (ms) | **有效 KV 带宽 (GB/s)** | 占 E01 拷贝上限 (`1367 GB/s`) 比例 |
+|---:|---:|---:|---:|---:|---:|
+| **1** | `1024` | `4.0` | `0.0356` | `117.8` | `8.6%`（启动/规约主导） |
+| **1** | `4096` | `16.0` | `0.0421` | `398.5` | `29.2%` |
+| **1** | `8192` | `32.0` | `0.0554` | **`605.4`** | `44.3%` |
+| **8** | `1024` | `32.0` | `0.0544` | `616.8` | `45.1%` |
+| **8** | `4096` | `128.0` | `0.1608` | `834.6` | `61.1%` |
+| **8** | `8192` | `256.0` | `0.3053` | `879.3` | `64.3%` |
+| **16** | `1024` | `64.0` | `0.0919` | `730.1` | `53.4%` |
+| **16** | `4096` | `256.0` | `0.3030` | `886.0` | `64.8%` |
+| **16** | `8192` | **`512.0`** | **`0.5858`** | **`916.5`** | **`67.0%`** |
+
+### 实机验证出的两条 BW100（`gfx936`）Attention 底层真相
+
+1. **硬红线：BW100 PagedAttention 强制要求 `page_size` 为 `64` 的整数倍**
+   - 实测在 `flash_attn_with_kvcache` 传入 `page_size = 16` 时，底层模板 `paged_attention_kernel_bshd<..., 128, 128, 64, 256, 4>` 直接触发 `KERNEL VMFault` 越界访问；在 SGLang 0.5.18 中使用默认 `--page-size 1` 则直接抛出 `Paged KV cache block size must be divisible by 64 at gfx936 platform`。
+   - 切换为 `page_size = 64` 后全部用例通过零误差对拍（`max_err = 0.0`）。部署 SGLang / vLLM 或编写自定义 PagedAttention 内核时，必须把 `page_size = 64` 作为 `gfx936` 硬约束。
+2. **海光 `flash_attn` 已内置自动两阶段 Split-KV（FlashDecoding）**
+   - 对比 `num_splits = 1 / 0 / 8 / 16`，所有档位耗时几乎一致（例如 `B=1, S_kv=8192` 均为 `0.0553 ~ 0.0555 ms`，有效带宽高达 **`606 GB/s`**）。
+   - 结合 [4.1 SGLang 真实抓包](01-framework-profiling.md) 与内核队列分析可见，BW100 的 `paged_attention_kernel_bshd` 在底层自动以两阶段模式派发（阶段 1 按 `grid.z` 沿序列切分并行拉取 KV，阶段 2 调用 `paged_attention_combine` 合并各段 `(O, m, l)`），因此在 `B=1`（仅 8 个 KV Head，远小于 64 CU）时依然能拉出超过 `600 GB/s` 的有效带宽，并在 `B=16, S_kv=8192` 碎片化随机页表下冲到 **`916.5 GB/s`**（约为 HBM 连续只读上限 `1.29 TB/s` 的 `71%`）。
+3. **进一步压缩长上下文 Decode 延迟的方向**：
+   - **KV Cache 8-bit 量化（INT8 / FP8）**：将 512 MiB 搬运量直接减半至 256 MiB（注意在 `gfx936` 上控制反量化 VALU 指令数，避免触发 1.2 的 VALU 串行瓶颈）；
+   - **稀疏注意力（Sparse Attention）**：对超长上下文（32K–128K）仅拉取 Top-K 重要页面（容器已内置 `fa_sparse_attention_decode` / `sparse_gqa_paged_attn_func`），从算法源头降低逻辑 KV 读取字节数。
+
+---
+
+## 3. 复现命令与源码
+
+```bash
+cd experiments
+python3 advanced/13_attention_prefill_decode_kv.py --out-json exp43_attention_results.json
+```
+
+源码路径：[13_attention_prefill_decode_kv.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/13_attention_prefill_decode_kv.py)

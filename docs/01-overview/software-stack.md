@@ -16,11 +16,11 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 ::: info 先认识这几个词
 
-- **Kernel**：核函数，由 CPU 提交给 DCU 执行的一段并行程序。
-- **Thread**：线程，最小执行逻辑单元，大量线程执行同一份 Kernel 代码并各自处理一部分数据。
-- **Block**：线程块，程序启动时指定的分组单位；同一 Block 的线程被分配到同一个 CU 上，可共享片上存储（LDS）并执行块内同步。
-- **Grid**：网格，一次 Kernel 启动提交的全部 Block 集合。
-- **CU**：计算单元（Compute Unit），DCU 实际执行计算与访存的核心硬件模块；BW100 共有 64 个 CU。
+- **Kernel** 核函数，由 CPU 提交给 DCU 执行的一段并行程序。
+- **Thread** 线程，最小执行逻辑单元，大量线程执行同一份 Kernel 代码并各自处理一部分数据。
+- **Block** 线程块，程序启动时指定的分组单位；同一 Block 的线程被分配到同一个 CU 上，可共享片上存储（LDS）并执行块内同步。
+- **Grid** 网格，一次 Kernel 启动提交的全部 Block 集合。
+- **CU** 计算单元（Compute Unit），DCU 实际执行计算与访存的核心硬件模块；BW100 共有 64 个 CU。
 
 :::
 

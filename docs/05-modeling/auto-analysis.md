@@ -17,9 +17,9 @@
 
 ---
 
-## 2. Agent 严禁触碰的 8 条硬红线（Hard Guardrails）
+## 2. Agent 严禁触碰的 9 条硬红线（Hard Guardrails）
 
-在把算子优化任务委托给 Agent 之前，直接将下列 8 条硬约束写入提示词或 Skill 规则中，可拦截绝大多数无效甚至负优化改法：
+在把算子优化或推理部署任务委托给 Agent 之前，直接将下列 9 条硬约束写入提示词或 Skill 规则中，可拦截绝大多数无效甚至负优化改法：
 
 | 编号 | 硬红线规则 | BW100（`gfx936`）实测后果 | 静态/动态校验方式 |
 |---|---|---|---|
@@ -28,9 +28,10 @@
 | **G3** | **Block 大小必须为 `64`（Wave64）的整数倍**，常规起步 `256` 或 `512` | `block=65` 比 `64` 慢 **2.21×**；`block=129` 比 `128` 慢 **1.38×** | 代码静态检查 `blockDim.x % 64 == 0` |
 | **G4** | **双缓冲或加 Padding 时严盯 `32 KiB` LDS 驻留台阶** | `32768 B → 33280 B` 使驻留从 2 块跌至 1 块，零溢出 GEMM 慢 **1.75×** | 检查 `.s` 中 `.group_segment_fixed_size`；优先用零额外空间的 XOR Swizzle |
 | **G5** | **按 `32 wave/CU` 封顶与 `192 KiB/SIMD` VGPR 堆建模** | 按标称 40 wave 或 256 KiB/SIMD 建模会导致分块与驻留估算系统性偏差 | 用 `hipOccupancyMaxActiveBlocksPerMultiprocessor` 实查核对 |
-| **G6** | **严禁跨代混用 MMAC builtin 与写回布局** | `gfx936` 无原生 FP8 且不支持 `*_lit_lts`；`gfx938` LIT 与 non-LIT 写回列序互为转置 | 先查目标 `gcnArchName`，再用非对称小矩阵探针对拍 256 个输出 |
+| **G6** | **严禁跨代混用 MMAC builtin、写回布局与算子库** | `gfx936` 无原生 FP8、不支持 `*_lit_lts`，`aiter.gemm_a8w8_opus` 仅支持 `gfx938/946` | 先查 `gcnArchName`，再用非对称小矩阵对拍校验 |
 | **G7** | **MMAC 累加器启动新块前必须显式清零** | 硬件严格执行 `D = A × B + C`，不清零直接引入历史脏值 | 检查累加器初始化代码与参考实现误差校验 |
 | **G8** | **禁止凭单个 PMC 指标下降宣称提速** | E09 `BK=16` 使 VGPR 降 22%、LDS 等待降 29%，但独立计时反而慢 **6%** | 最终决策必须以无 profiler 态中位数计时为准 |
+| **G9** | **`gfx936` PagedAttention `page_size` 必须为 `64` 的整数倍** | SGLang 默认 `--page-size 1` 直接报错，`flash_attn_with_kvcache` 用 `page_size=16` 触发 `VMFault` | 部署必设 `--page-size 64`，自定义内核按 64 对齐分页 |
 
 ---
 
@@ -82,9 +83,10 @@ Agent 采集完 `hipcc -save-temps`（或 Triton `compiled.asm`）与 `hipprof -
 
 ## 5. 配套离线诊断工具与演进计划
 
-仓库已内置两款零依赖 Python CLI 工具，直接落地本页的硬红线（G1–G8）与诊断决策树：
+仓库已内置三款零依赖 Python CLI 工具，直接落地本页的硬红线（G1–G9）与诊断决策树：
 1. **Roofline + `.s` + PMC 联合诊断（`experiments/diagnose_kernel.py`）**：输入理论 `(FLOPs, Bytes)`、无 profiler 耗时、设备端 `.s` 文件及 `hipprof` PMC CSV，自动判定 Roofline 区间、校验红线告警并输出推荐改动（支持 `--json` 直接对接 Agent 流水线）。
 2. **多版本 PMC 自动 Diff（`experiments/diff_hipprof_pmc.py`）**：对比优化前后两份 `hipprof` CSV，自动高亮资源/等待/L2 命中率变化与 `G1/G4/G8` 告警。
+3. **SGLang / vLLM Trace 热点聚合（`experiments/parse_sglang_trace.py`）**：自动解析 `.trace.json.gz`，按 `GEMM / Attention / MoE / Norm+RoPE+Act / Comm / KV` 统计占比与 GPU 忙碌率（直接识别 HIP Graph 收益空间）。
 
 ```bash
 # 示例：对 E09 Triton GEMM 基准执行联合体检（支持 --json 输出）

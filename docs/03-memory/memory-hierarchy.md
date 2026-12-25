@@ -18,10 +18,10 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 ::: info 先认识这几个词
 
-- **HBM**：高带宽片外显存，容量大（BW100 为 64 GiB），模型权重、激活张量与 KV Cache 默认存放在此。
-- **L1 缓存**：位于每个 CU 内部的硬件自动缓存，容量小、延迟低，用于暂存近期访问的显存数据与指令。
-- **L2 缓存**：全卡所有 CU 共享的片上二级缓存（BW100 为 8 MiB），衔接各 CU 与片外 HBM。
-- **LDS**：本地数据共享存储（Local Data Share），位于每个 CU 内部、由程序显式分配的片上存储（BW100 上每 CU 64 KiB），用于同一 Block 内的数据复用与线程交换。
+- **HBM** 高带宽片外显存，容量大（BW100 为 64 GiB），模型权重、激活张量与 KV Cache 默认存放在此。
+- **L1 缓存** 位于每个 CU 内部的硬件自动缓存，容量小、延迟低，用于暂存近期访问的显存数据与指令。
+- **L2 缓存** 全卡所有 CU 共享的片上二级缓存（BW100 为 8 MiB），衔接各 CU 与片外 HBM。
+- **LDS** 本地数据共享存储（Local Data Share），位于每个 CU 内部、由程序显式分配的片上存储（BW100 每 CU 64 KiB），用于同一 Block 内的数据复用与线程交换。
 
 :::
 

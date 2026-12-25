@@ -5,7 +5,11 @@
 - **BW100（`gfx936`，DTK 26.04.1）14 项微架构专项探针归档**：确认实测驻留封顶 `32 wave/CU`（标称 40）、物理 VGPR 堆 `192 KiB/SIMD`、`scr=0` 与 `__launch_bounds__` 溢出陷阱、SGPR 硬上限 `100` 溢出至 VGPR、`32 KiB` LDS 双缓冲台阶（`1.75×`）、`ds_read_b128` 带宽 `18.39 TB/s`、VALU FP/INT `99.1%` 串行、64 CU 波量化（`1.89×`）及多精度 MMAC 峰值阶梯，归档于 [BW100 基线档案](baselines/bw100-gfx936.md)。
 - **第一部分（1.1–1.6）双算子贯穿改版**：以 `Residual Add → Fused Add + RMSNorm` 与 `Tiled FP16 GEMM` 串联全部微架构概念，新增 `128×128×32` Tiled GEMM 解剖与 Prefill/Decode Roofline 对比，统一 32 wave/CU 与跨代硬件口径。
 - **发布面向 AI Agent 的微架构约束卡**：上线 [自动优化闭环与诊断决策树](05-modeling/auto-analysis.md) 及机器可读 [`dcu-arch-profile.yaml`](/data/dcu-arch-profile.yaml)，沉淀 G1–G8 硬红线与四步验证门禁。
-- **第四部分全流程方法论补全**：补齐 4.1（Prefill/Decode 画像、HIP Graph、多卡通信重叠）、4.2（Split-K、W8A8/W4A16、MoE Grouped GEMM）、4.3（FlashAttention、PagedAttention / Split-KV）并修复 4.4 公式渲染。
+- **第四部分全流程实机压测与 E10 落地（BW100 空闲卡实测）**：
+  - [E10](labs/lab10-triton-gemm-tuning.md)：完成 `Qwen3-8B` 真实 Prefill/Decode Shape 的 Triton 3.6.0 与 `rocBLAS` 消融（Prefill 提速 43.8% 至 `130 TFLOPS`，Decode 窄块提速 `2.09×`，实证两段式 Split-K 规约开销陷阱），附独立 PMC 与 `diagnose_kernel.py` 诊断；
+  - [4.1](llm-opt/01-framework-profiling.md)：完成 SGLang 0.5.18 运行 `Qwen3-8B`（BF16）的 HIP Graph ON vs OFF 压测（Decode TPOT 提速 `1.45× ~ 1.95×`）与 `parse_sglang_trace.py` 真实热点拆解，验证 `gfx936` `--page-size 64` 硬约束；
+  - [4.2](llm-opt/02-gemm-and-moe.md)：完成 `lightop.gemm_w8a8_smooth` 实测（Prefill `464.9 TOPS` / `1.77×`，Decode `B=1` `1.70×`）与 `lightop.m_grouped_bf16_gemm_nt_masked` MoE Grouped GEMM 实测（`2.97× ~ 3.75×`）；
+  - [4.3](llm-opt/03-attention-kvcache.md)：完成 Prefill FlashAttention-2 vs Eager（`S=4096` 提速 `11.96×`、省显存 `36.9×`）与 Decode PagedAttention 碎片页表带宽实测（`512 MiB` KV 达 `916.5 GB/s`），并修复 4.4 公式渲染。
 
 ## 2026-11-18 · BW100 基线复测与追加微基准
 
@@ -18,7 +22,7 @@
 
 ## 后续研究
 
-- **推理框架实机热点与算子验证**：在 BW100 / SGLang / vLLM 环境中完成 Dense / MoE 模型的真实 Prefill & Decode 热点抓包、E10 真实推理 Shape GEMM 调优，以及 Attention / KV Cache 实测归档。
+- **多卡通信与 MoE 端到端框架实测**：补充多卡 TP AllReduce / EP All-to-All 通信-计算重叠实测，以及 MoE 模型（如 Qwen3.5/3.6-35B-A3B）在 SGLang 下的多卡热点拆解。
 - **历史微基准补齐标准复测**：将 E03（分支发散）、E05（Wave Shuffle）与 E08（融合 RMSNorm）纳入统一复测归档包。
 - **下一代 DCU（BW1100 `gfx938` 及后续）跨代基线**：复跑 E01、E02、E04、E06、E07、E09 与 14 项探针，自动补全 `dcu-arch-profile.yaml` 的跨代对照字段。
 - **DCUSIM 仿真与工具链完善**：获取研发侧 DCUSIM 后补全 [2.3 仿真分析](profiling/03-isa-and-sim.md)。

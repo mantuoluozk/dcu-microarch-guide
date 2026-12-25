@@ -71,5 +71,9 @@ python3 experiments/diagnose_kernel.py --arch gfx936 \
   --isa e09-base.s --pmc e09-base-pmc.csv --kernel gemm_kernel --expect-mmac
 ```
 
-### 扩展工具规划（待补充）
-- [ ] **`torch.profiler` 热点自动聚合脚本**：针对 `vLLM` / `SGLang` 推理 Trace 自动按算子类别（GEMM / Attention / MoE / Norm / 通信）归类占比。
+### SGLang / vLLM `torch.profiler` 热点自动聚合（`parse_sglang_trace.py`）
+直接读取框架导出的 `.trace.json` 或 `.trace.json.gz`，按算子大类（`GEMM / MoE / Attention / Norm+RoPE+Act / Comm / KV`）汇总耗时占比、Top-K 内核及 **GPU 忙碌率（`GPU busy / Wall span`）**，一眼识别 Host 派发气泡（见 [4.1 `Qwen3-8B` 实测](../llm-opt/01-framework-profiling.md)）：
+
+```bash
+python3 experiments/parse_sglang_trace.py prof/qwen3_b16*_prefill.trace.json.gz prof/qwen3_b16*_decode.trace.json.gz
+```

@@ -13,6 +13,6 @@
 | [E07 · MMAC 与 VALU 指令吞吐](lab09-mmac-builtin-and-valu.md) | 寄存器常驻操作数下，计算指令能达到多少吞吐？ | BW100 已复测，有 ISA |
 | [E08 · 融合 RMSNorm](lab06-triton-lightop-rmsnorm.md) | 融合能让所测 FP16 RMSNorm 改善多少？ | BW100 历史记录 |
 | [E09 · GEMM 计时与 PMC](lab07-triton-gemm-vs-rocblas.md) | Tile、流水级数与分组如何影响耗时和资源？ | BW100 已复测，按配置隔离采集 |
-| [E10 · GEMM 调优](lab10-triton-gemm-tuning.md) | E09 的结果能否迁移到推理 shape？ | 计划中 |
+| [E10 · 推理 Shape GEMM 调优](lab10-triton-gemm-tuning.md) | E09 参数迁移到真实 Prefill / Decode shape 与 Split-K 如何变化？ | BW100 已实测，含 ISA 与 PMC |
 
 复测方法、观测口径和原始文件归档见 [BW100 基线档案](../baselines/bw100-gfx936.md)。

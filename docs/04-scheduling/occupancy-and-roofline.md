@@ -18,10 +18,10 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 ::: info 先认识这几个词
 
-- **驻留（Residency）**：wave 已经分配到 CU 上的寄存器、LDS 和调度槽位，正停留在 CU 内等待或执行。
-- **就绪（Ready）**：某条指令所需的全部操作数已返回寄存器、依赖已解除，随时可以被调度器选中。
-- **发射（Issue）**：调度器从就绪 wave 中选中一条指令送往执行单元。
-- **Occupancy（占用率）**：当前驻留的 wave 数与单 CU 最大支持驻留 wave 数的比值。
+- **驻留** wave 已经分配到 CU 上的寄存器、LDS 和调度槽位，正停留在 CU 内等待或执行（Residency）。
+- **就绪** 某条指令所需的全部操作数已返回寄存器、依赖已解除，随时可以被调度器选中（Ready）。
+- **发射** 调度器从就绪 wave 中选中一条指令送往执行单元（Issue）。
+- **Occupancy** 占用率，当前驻留的 wave 数与单 CU 最大支持驻留 wave 数的比值。
 
 :::
 

@@ -19,10 +19,10 @@ import MmacPerformance from "../.vitepress/theme/MmacPerformance.vue"
 
 ::: info 先认识这几个词
 
-- **乘加（FMA / MAC）**：把两个数相乘，再加到已有的部分和上，记为 `D = A × B + C`。
-- **累加器（Accumulator）**：保存中间部分和的寄存器组，沿 `K` 维循环迭代时反复更新。
-- **Tile**：从大矩阵切出的二维子块，按块搬入 LDS 或寄存器以提高复用率。
-- **MMAC（Matrix Multiply-Accumulate）**：DCU 专用矩阵乘加指令，由一个 Wave64 的 64 个 lane 协同读取输入片段并更新一块矩阵输出。
+- **乘加** 把两个数相乘，再加到已有的部分和上，记为 `D = A × B + C`（FMA / MAC）。
+- **累加器** 保存中间部分和的寄存器组（Accumulator），沿 `K` 维循环迭代时反复更新。
+- **Tile** 从大矩阵切出的二维子块，按块搬入 LDS 或寄存器以提高复用率。
+- **MMAC** DCU 专用矩阵乘加指令（Matrix Multiply-Accumulate），由一个 Wave64 的 64 个 lane 协同读取输入片段并更新一块矩阵输出。
 
 :::
 

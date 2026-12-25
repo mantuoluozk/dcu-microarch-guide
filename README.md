@@ -25,8 +25,8 @@
 | --- | --- | :---: |
 | [第一部分 · 微架构原理](https://mantuoluozk.github.io/dcu-microarch-guide/01-overview/software-stack.html) | 双算子主线拆解启动映射、4 组 SIMD、SGPR/VGPR、LDS/Bank Conflict/双缓冲、32 wave/CU 驻留与 Roofline、MMAC 与 Tiled GEMM 解剖。 | **已完成** |
 | [第二部分 · Profiling 工具链](https://mantuoluozk.github.io/dcu-microarch-guide/profiling/01-toolchain-overview.html) | `torch.profiler`、`hipprof` PMC 采集、自研 CSV 解析与 Diff 工具、`.s` 汇编检查清单（DCUSIM 待补充）。 | 持续更新 |
-| [第三部分 · BW100 实战实验](https://mantuoluozk.github.io/dcu-microarch-guide/labs/) | E01–E09 覆盖合并访存、LDS 冲突、分支发散、Occupancy/ILP、Wave Shuffle、延迟阶梯、MMAC 峰值、融合 RMSNorm 与 GEMM 消融（E10 推理 Shape 调优持续补充）。 | 持续更新 |
-| [第四部分 · 大模型推理优化](https://mantuoluozk.github.io/dcu-microarch-guide/cases/llm-operators-playbook.html) | Prefill/Decode 热点与 HIP Graph、多卡通信重叠、GEMM/量化/MoE、FlashAttention/PagedAttention、LSTM Persistent 案例与六步优化法。 | 方法论已完成，实机框架数据持续补充 |
-| [Agent 微架构约束卡](https://mantuoluozk.github.io/dcu-microarch-guide/05-modeling/auto-analysis.html) | 机器可读 `dcu-arch-profile.yaml`（`gfx936`/`gfx938`）、8 条硬红线（G1–G8）、PMC+`.s` 诊断决策树与四步门禁闭环协议。 | **已发布** |
+| [第三部分 · BW100 实战实验](https://mantuoluozk.github.io/dcu-microarch-guide/labs/) | E01–E10 全量覆盖合并访存、LDS 冲突、分支发散、Occupancy/ILP、Wave Shuffle、延迟阶梯、MMAC 峰值、融合 RMSNorm、GEMM 消融与真实推理 Shape 调优。 | **已实测** |
+| [第四部分 · 大模型推理优化](https://mantuoluozk.github.io/dcu-microarch-guide/cases/llm-operators-playbook.html) | SGLang `Qwen3-8B` 真实热点与 HIP Graph（1.95×）、W8A8（465 TOPS）与 MoE Grouped GEMM（3.75×）、FA2/PagedAttention（916 GB/s）、LSTM Persistent 与六步优化法。 | **已实测** |
+| [Agent 微架构约束卡](https://mantuoluozk.github.io/dcu-microarch-guide/05-modeling/auto-analysis.html) | 机器可读 `dcu-arch-profile.yaml`（`gfx936`/`gfx938`）、9 条硬红线（G1–G9）、PMC+`.s` 诊断决策树与三款零依赖 CLI 诊断工具。 | **已发布** |
 
 最新内容与实验归档同步发布至[在线教程](https://mantuoluozk.github.io/dcu-microarch-guide/)，欢迎通过 [Issues](https://github.com/mantuoluozk/dcu-microarch-guide/issues) 反馈问题或提交实测建议。

@@ -184,6 +184,19 @@ mjx-container {
   }
 }
 
+/* Reset normal bullet lists for any info callout appearing after the first section heading. */
+.part-one .vp-doc h2 ~ .custom-block.info > ul {
+  display: block;
+  list-style: disc;
+  margin: 8px 0;
+  padding-left: 1.25rem;
+}
+.part-one .vp-doc h2 ~ .custom-block.info > ul > li {
+  display: list-item;
+  border-top: none;
+  padding: 2px 0;
+}
+
 /* Part one opens each lesson with a question and uses the same exercise layout. */
 .part-one .vp-doc h1 + p > strong:first-child {
   display: block;

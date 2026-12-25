@@ -95,6 +95,23 @@ architectures:
       vgpr_spill_penalty_400acc: "22.9x slower (10.53 -> 0.46 TFLOPS)"
       forced_launch_bounds_penalty: "18x~36x slower (10.47 -> 0.58~0.29 TFLOPS)"
 
+    inference_verified_anchors_dtk26041:
+      paged_kv_page_size_multiple: 64        # 硬约束：SGLang/flash_attn 在 gfx936 要求 page_size % 64 == 0（page_size=16 触发 VMFault）
+      sglang_qwen3_8b_hip_graph_speedup:
+        b1: "1.45x (31.98 -> 22.06 ms, 45.3 tok/s)"
+        b8: "1.75x (33.74 -> 19.33 ms, 413.8 tok/s)"
+        b16: "1.95x (38.80 -> 19.89 ms, 804.4 tok/s; Graph OFF GPU busy only 34.2%)"
+      w8a8_int8_lightop_smooth:
+        prefill_4096_tops: 464.92            # 1.77x vs BF16 rocBLAS (263.1 TFLOPS)
+        decode_b1_speedup: "1.70x (0.0341 -> 0.0200 ms)"
+        decode_b64_speedup: "1.69x (0.0401 -> 0.0237 ms, 90.48 TOPS)"
+        aiter_gemm_a8w8_opus_supported: false # 仅支持 gfx938 / gfx946
+      moe_grouped_bf16_masked_speedup: "2.97x~3.75x vs naive loop (E=64, top_k=8; Prefill 160.8 TFLOPS)"
+      attention_qwen3_gqa_32_8_d128:
+        fa2_prefill_s4096_speedup: "11.96x vs eager (1.477 ms, 93.05 TFLOPS, 36.9x less VRAM)"
+        fa2_prefill_s8192_tflops: 114.15
+        paged_decode_b16_s8192_bw_gb_s: 916.5 # 512 MiB 随机页表，内置两阶段 Split-KV
+
   gfx938:
     product_name: "BW1100"
     isa_target: "gfx938"

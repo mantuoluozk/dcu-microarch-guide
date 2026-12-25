@@ -1,0 +1,119 @@
+# DCU 微架构硬件约束档案（Machine-Readable Arch Profile）
+# 用途：供 AI Agent / Skill / 自动化 Roofline 诊断脚本直接读取
+# 原则：仅收录已通过实机探针或公开复测验证的数值；未实测字段显式标为 pending
+
+schema_version: "1.0"
+updated_at: "2026-12-25"
+unit_conventions:
+  capacity: "binary (KiB = 1024 B, MiB = 1024 KiB)"
+  bandwidth_and_compute: "decimal (GB/s = 1e9 B/s, TFLOPS = 1e12 FLOPs/s)"
+
+architectures:
+  gfx936:
+    product_name: "BW100"
+    isa_target: "gfx936:sramecc+:xnack-"
+    verified_env:
+      dtk: ["26.04", "26.04.1"]
+      compiler: "DCC 25.10.0-0 (clang 17.0.0)"
+      driver: "6.3.31-V1.5.7"
+      frameworks: "PyTorch 2.5.1 / Triton 3.1.0 / lightop 0.6.0 / vLLM 0.11.0"
+
+    compute_units:
+      cu_count: 64
+      warp_size: 64
+      simds_per_cu: 4
+      physical_simd_lanes: 16
+      wave64_issue_cycles_per_simd: 4
+      sclk_max_mhz: 1300
+      mclk_mhz: 1800
+      wall_clock64_mhz: 25.0
+
+    residency_and_registers:
+      nominal_max_waves_per_cu: 40
+      measured_max_waves_per_cu: 32          # HIP occupancy API 与 hw_id 实测封顶 (8 wave/SIMD)
+      measured_max_threads_per_cu: 2048
+      max_threads_per_block: 1024
+      vgpr_hard_max_per_thread: 256          # 超限静默溢出至 HBM Scratch
+      vgpr_file_per_simd_kib: 192            # 768 KiB/CU，实测反推值（勿套用 256 KiB）
+      vgpr_residency_steps_waves_per_simd:
+        - { max_vgpr: 89,  waves_per_simd: 8, waves_per_cu: 32 }
+        - { max_vgpr: 105, waves_per_simd: 7, waves_per_cu: 28 }
+        - { max_vgpr: 137, waves_per_simd: 5, waves_per_cu: 20 }
+        - { max_vgpr: 256, waves_per_simd: 3, waves_per_cu: 12 }
+      sgpr_hard_max_per_wave: 100            # 用户可用 96；93->100 触发 32->28 wave/CU
+      sgpr_overflow_target: "VGPR"           # 不进 Scratch，推高 VGPR 占用
+
+    memory_hierarchy:
+      lds_per_cu_kib: 64                     # 静态分配 65540 B 编译期报错（上限 65536 B）
+      lds_max_per_block_kib: 64
+      lds_banks: 32
+      lds_bank_stride_bytes: 4
+      lds_double_buffer_2block_cliff_kib: 32 # 32768 B -> 33280 B 掉至 1 blk/CU，GEMM 探针慢 1.75x
+      lds_read_b128_peak_tb_s: 18.39
+      lds_read_b32_peak_tb_s: 3.92
+      l1_vector_data_kib_per_cu: 32          # E06 指针追踪拐点 32->48 KiB (153->285 tick/hop)
+      l1_scalar_data_kib_per_cu: 16          # E06 指针追踪拐点 16->24 KiB (58->220 tick/hop)
+      l1_instruction_kib_per_cu: 32
+      l2_shared_mib: 8
+      hbm_capacity_gib: 64
+      measured_copy_bw_float4_gb_s: 1367.01  # E01 256 MiB 读 + 256 MiB 写
+      measured_copy_bw_stride32_gb_s: 33.62  # E01 非合并跨步暴跌锚点
+      measured_hbm_readonly_tb_s: [1.24, 1.29]
+      measured_l2_hot_readonly_tb_s: 5.01    # 2 MiB 工作集
+
+    execution_and_peaks:
+      valu_fp32_peak_tflops: 20.21           # E07 (v_pk_fma_f32)
+      valu_fp16x2_peak_tflops: 64.50         # 防折叠 SIMT 探针
+      valu_fp64_peak_tflops: 8.17            # 原生 v_fma_f64
+      valu_bf16x2_peak_tflops: 3.93
+      valu_fp_int_pipeline_overlap: "serial" # FMA+IMAD 99.1% 串行，FMA+IADD 98.1% 串行
+      mmac_accumulator_auto_zero: false      # 严格执行 D = A*B + C，必须显式清零
+      mmac_supported:
+        - { dtype: "FP32", shape: "16x16x4",  acc: "FP32", measured_peak: 21.08,  unit: "TFLOPS" }
+        - { dtype: "FP16", shape: "16x16x16", acc: "FP32", measured_peak: 333.49, unit: "TFLOPS",
+            builtin: "__builtin_hcu_mmac_f32_16x16x16_f16",
+            isa: "v_mmac_f32_16x16x16_f16",
+            output_col_layout: "group + 4*j (non-LIT)" }
+        - { dtype: "BF16", shape: "16x16x16", acc: "FP32", measured_peak: 331.36, unit: "TFLOPS" }
+        - { dtype: "INT8", shape: "16x16x32", acc: "INT32", measured_peak: 662.75, unit: "TOPS" }
+      mmac_unsupported:
+        - "native FP8 MMAC"
+        - "*_lit_lts builtins (requires hcu-mmop4-insts on gfx938+)"
+
+    roofline_empirical:
+      copy_bw_tb_s: 1.367
+      valu_fp32_ridge_flops_per_byte: 14.8
+      mmac_fp16_ridge_flops_per_byte: 244.0
+
+    dispatch_and_scheduling_penalties:
+      launch_overhead_us: 2.95               # 1 行 48 KiB 残差加法实测 2.93~2.99 us
+      short_block_dispatch_slope_ns: 3.86    # 8192 行标量加法每多 1 块增加 ~3.86 ns
+      non_wave64_block_penalty:
+        block_65_vs_64: "2.21x slower"
+        block_129_vs_128: "1.38x slower"
+      wave_quantization_grid_65_vs_64_at_1024thr: "1.89x slower (0.228 -> 0.430 ms)"
+      vgpr_spill_penalty_400acc: "22.9x slower (10.53 -> 0.46 TFLOPS)"
+      forced_launch_bounds_penalty: "18x~36x slower (10.47 -> 0.58~0.29 TFLOPS)"
+
+  gfx938:
+    product_name: "BW1100"
+    isa_target: "gfx938"
+    verified_env:
+      dtk: ["26.04.1"]
+      compiler: "DCC 25.10.0"
+      source: "external hcu-isa-bench (2026-12-07, commit 91428ee)"
+    residency_and_memory: "pending full BW1100 baseline run"
+    mmac_verified_deltas_vs_gfx936:
+      lit_lts_support: true
+      lit_lts_output_col_layout: "4*group + j (contiguous, transposed vs non-LIT)"
+      fp16_16x16x16_non_lit_tflops: 301.59
+      fp16_16x16x16_lit_lts_tflops: 301.53
+      native_fp8_mmac:
+        supported: true
+        isa: "v_mmac_f32_16x16x32_fp8_fp8"
+        compiler_note: "clang may reject __builtin_hcu_mmac_f32_16x16x32_fp8_fp8; inline asm passes verification"
+      int8_vs_int4_observation:
+        int8_tops: 604.15
+        int8_rate_mmac_per_cu_cycle: 0.427
+        int4_tops: 651.79
+        int4_rate_mmac_per_cu_cycle: 0.230

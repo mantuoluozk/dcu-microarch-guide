@@ -15,6 +15,8 @@
 
 所有配置均通过 FP32 参考计算逐元素误差校验（全部 `max_err = 0.0002`）。计时为无 profiler 态 HIP Event 测量，预热 10 次后取 5 轮中位数（每轮 30 次 dispatch）。
 
+![E10 Prefill 算力调优与 Decode 窄分块/Split-K 耗时对照](/data/bw100-20261225/figures/e10-infer-gemm.png)
+
 ### 1.1 Prefill 大 `M` 形状（Compute-bound，计算强度 > 1000 FLOPs/B）
 
 | 形状（`M×N×K` / 计算强度） | 实现配置 | 耗时 (ms) | 算力 (TFLOPS) | Grid Block 数 | 相对 Triton 基线 |

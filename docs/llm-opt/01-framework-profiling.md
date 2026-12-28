@@ -25,6 +25,8 @@
 
 使用 `python3 -m sglang.benchmark.one_batch` 在固定 `input_len = 512, output_len = 64` 下对比 **HIP Graph 开启（默认）** 与 **关闭（`--disable-cuda-graph`）**：
 
+![SGLang Qwen3-8B HIP Graph 提速与 Dense/MoE GPU 忙碌率对比](/data/bw100-20261225/figures/sglang-hipgraph-hotspot.png)
+
 | Batch Size | Prefill 耗时 / 吞吐（两者一致） | Decode TPOT（Graph OFF） | Decode TPOT（**Graph ON**） | Decode 吞吐（OFF → **ON**） | **HIP Graph 加速比** |
 |---:|---|---:|---:|---|---:|
 | **1** | `102.8 ms` / `4,981 tok/s` | `31.98 ms` | **`22.06 ms`** | `31.3 →` **`45.3 tok/s`** | **`1.45×`** |
@@ -101,6 +103,8 @@
 ---
 
 ## 5. BW100 多卡通信实测：RCCL AllReduce（TP=2 / 4 / 8）与拓扑约束
+
+![BW100 PCIe 8 卡 RCCL AllReduce 延迟与总线带宽曲线](/data/bw100-20261225/figures/rccl-allreduce-pcie.png)
 
 在 `10.17.28.67`（8 张 BW100 空闲，`hy-smi --showtopo` 确认全部 8 卡经 **PCIE** 互联，NUMA Node 0，任意两卡 `Weight = 40, Hops = 2`）上，使用 [15_rccl_allreduce_bench.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/15_rccl_allreduce_bench.py) 实测 BF16 `AllReduce` 延迟与总线带宽（`bus_bw = 2 * (N-1)/N * bytes / t`，全部通过 `max_err = 0.0` 校验，5 轮 × 30 次取跨卡最大中位数）：
 

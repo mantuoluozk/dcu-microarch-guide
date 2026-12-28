@@ -84,7 +84,7 @@ Agent 采集完 `hipcc -save-temps`（或 Triton `compiled.asm`）与 `hipprof -
 ## 5. 配套离线诊断工具与演进计划
 
 仓库已内置三款零依赖 Python CLI 工具，直接落地本页的硬红线（G1–G9）与诊断决策树：
-1. **Roofline + `.s` + PMC 联合诊断（`experiments/diagnose_kernel.py`）**：输入理论 `(FLOPs, Bytes)`、无 profiler 耗时、设备端 `.s` 文件及 `hipprof` PMC CSV，自动判定 Roofline 区间、校验红线告警并输出推荐改动（支持 `--json` 直接对接 Agent 流水线）。
+1. **Roofline + `.s` + PMC 联合诊断（`experiments/diagnose_kernel.py`）**：直接读取本页 `dcu-arch-profile.yaml` 作为单一数据源（支持 `--profile` 指定自定义档案、零外部依赖），输入理论 `(FLOPs, Bytes)`、无 profiler 耗时、设备端 `.s` 文件、`--page-size`（校验 G9）及 `hipprof` PMC CSV，自动判定 Roofline 区间、校验红线告警并输出推荐改动（支持 `--json` 直接对接 Agent 流水线）。
 2. **多版本 PMC 自动 Diff（`experiments/diff_hipprof_pmc.py`）**：对比优化前后两份 `hipprof` CSV，自动高亮资源/等待/L2 命中率变化与 `G1/G4/G8` 告警。
 3. **SGLang / vLLM Trace 热点聚合（`experiments/parse_sglang_trace.py`）**：自动解析 `.trace.json.gz`，按 `GEMM / Attention / MoE / Norm+RoPE+Act / Comm / KV` 统计占比与 GPU 忙碌率（直接识别 HIP Graph 收益空间）。
 

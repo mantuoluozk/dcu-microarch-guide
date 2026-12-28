@@ -8,6 +8,8 @@
 
 ## 1. Prefill 实测：FlashAttention-2 vs Eager Attention
 
+![BW100 Prefill FlashAttention-2 与 Decode PagedAttention KV 带宽实测](/data/bw100-20261225/figures/attention-fa2-paged-kv.png)
+
 标准非融合 Attention 需要把 `S × S` 的分数矩阵与 Softmax 概率矩阵反复写回 HBM；FlashAttention-2 将 `Q×K^T → Online Softmax → P×V` 全部留在片上 LDS 与 VGPR 内完成（规约走 Wave64 Shuffle/DPP，`exp` 走 SFU，矩阵乘走 `v_mmac`）。
 
 BW100 单卡实测结果（`B = 1, Hq = 32, Hkv = 8, D = 128, BF16, causal = True`，全部通过数值误差校验）：

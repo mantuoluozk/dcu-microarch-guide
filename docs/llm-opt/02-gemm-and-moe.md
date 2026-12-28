@@ -19,6 +19,8 @@
 
 ## 2. BW100 实测：W8A8 INT8 量化 GEMM vs BF16
 
+![BW100 W8A8 加速比与 MoE Grouped GEMM 耗时对比](/data/bw100-20261225/figures/w8a8-and-moe-grouped.png)
+
 BW100（`gfx936`）原生支持 **INT8 `16×16×32` MMAC**（持续发射峰值 **`662.75 TOPS`**，为 FP16/BF16 `331 TFLOPS` 的 `2×`），同时 INT8 权重将 Decode 阶段的 HBM 读取量减半。
 
 在 BW100 空闲单卡（`DTK 26.04.1`、`lightop 0.6.0`、`PyTorch 2.11.0`，`2026-12-25`）上，对比 **`PyTorch BF16 (rocBLAS)`** 与 **`lightop.gemm_w8a8_smooth`（SmoothQuant per-token / per-channel INT8，全部通过 FP32 参考对拍 `max_err ≤ 0.002`）**：

@@ -111,6 +111,22 @@ architectures:
         fa2_prefill_s4096_speedup: "11.96x vs eager (1.477 ms, 93.05 TFLOPS, 36.9x less VRAM)"
         fa2_prefill_s8192_tflops: 114.15
         paged_decode_b16_s8192_bw_gb_s: 916.5 # 512 MiB 随机页表，内置两阶段 Split-KV
+      rccl_allreduce_bf16_pcie_node:
+        topology: "8x BW100 PCIE (Numa Node 0, Weight 40, Hops 2)"
+        decode_latency_floor_us_8k_to_128k:
+          tp2: 67.6
+          tp4: 79.7
+          tp8: 84.5
+        prefill_64mib_bus_bw_gb_s:
+          tp2: 45.52
+          tp4: 47.05
+          tp8: 47.49
+      moe_sglang_qwen36_35b_a3b_tp2:
+        compat_note: "HybridLinearKVPool + fa3 + --page-size 64 raises ValueError in sglang 0.5.18; --attention-backend triton succeeds"
+        decode_b16_graph_off_gpu_busy_pct: 12.2 # 1474 calls, 26.57 ms GPU / 218.09 ms wall
+        decode_moe_align_overhead_pct: 22.9     # _hcu_moe_align_stage2+3 = 6.09 ms of 26.57 ms
+        aiter_ipc_1stage_ar_decode_us: 11.4     # 5.9x lower latency than RCCL (67.6 us)
+        aiter_ipc_1stage_ar_prefill_us: 868.3   # ~32 MiB; slower than RCCL (772.3 us)
 
   gfx938:
     product_name: "BW1100"

@@ -52,12 +52,14 @@ GPU 微架构是多资源非线性耦合系统，单凭直觉或单一指标极�
 1. **机器可读硬件档案（[dcu-arch-profile.yaml](/data/dcu-arch-profile.yaml)）**：统一字段口径，明确标注已实测值与待测项；
 2. **可复跑探针套件（`experiments/run_bw100_baseline.sh` + 专项探针）**：新卡到位第一时间跑完同口径探针，自动产出跨代 Diff 表，直接回答“旧策略哪些失效、哪些新特性解锁”：
 
-| 跨代对比项 | BW100（`gfx936`）已实测状态 | BW1100（`gfx938`）已验证变化 | 对优化策略的直接影响 |
+| 跨代对比项 | BW100（`gfx936`）已实测状态 | BW1101（`gfx938`）已实测状态（[完整档案](../baselines/bw1100-gfx938.md)） | 对优化策略的直接影响 |
 |---|---|---|---|
-| **原生 FP8 MMAC** | 不支持 | 支持 `v_mmac_f32_16x16x32_fp8_fp8`（内联汇编验证通过） | `gfx938` 解锁原生 FP8 GEMM 与 FP8 Attention 路线 |
+| **HBM 带宽 / 显存** | `1367.0 GB/s` / `64 GiB` | **`1798.0 GB/s`（+31.5%）/ `96 GiB`（+50%）** | Decode 窄 GEMM 带宽跃升至 `1490 GB/s`，单卡并发与上下文上限大幅放宽 |
+| **原生 FP8 MMAC** | 不支持 | 支持 `v_mmac_f32_16x16x32_fp8_fp8`（实测 **`642.8 TFLOPS`**） | `gfx938` 解锁原生 FP8 路线，但当前 `aiter.gemm_a8w8_opus` 直接调用仅 `49 TFLOPS`，需关注算子库适配 |
 | **MMAC `_lit_lts` 写回布局** | 不支持（仅 non-LIT：`group + 4*j`） | 支持 `_lit_lts`（连续列序 `4*group + j`，与 non-LIT 互为转置） | 跨代迁移手写 MMAC 内核时必须重新跑非对称矩阵探针校验写回布局 |
-| **算子库支持范围** | `aiter.gemm_a8w8_opus` 报错拒绝；使用 `lightop.gemm_w8a8_smooth`（`464.9 TOPS`） | 显式支持 `aiter.gemm_a8w8_opus` | 框架派发层按 `gcnArchName` 路由不同 W8A8 后端 |
-| **PagedAttention 分页约束** | 硬性要求 `page_size % 64 == 0` | 待新卡同脚本验证 | 部署参数模板必须绑定目标 `gcnArchName` |
+| **Triton 最优分块与 Split-K** | `128×256×64 (s=2)` 最快；两段 Split-K 反慢 | **`128×128×32 (s=1)` 反超至 `143.6 TFLOPS`**；Split-K 提速 `1.47×` | 严禁把旧卡静态超参硬搬到新卡，必须复跑同口径消融 |
+| **PagedAttention 分页约束** | 硬性要求 `page_size % 64 == 0` | **实测依然强制 `page_size % 64 == 0`**（`16` 报错） | G9 红线跨代适用，部署模板需统一保留 `--page-size 64` |
+| **8 卡互联（RCCL `64 MiB`）** | PCIe 峰值 `47.5 GB/s` | **HSW 全互联峰值 `116.1 GB/s`（`2.45×`）** | Prefill 大消息通信显著缓解，但 Decode 小消息仍需 IPC 单阶段规约 |
 
 ### 支柱 3：人机协同的 AI Agent 算子优化范式
 

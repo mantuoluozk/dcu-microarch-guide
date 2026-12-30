@@ -1,5 +1,13 @@
 # 研究路线图与更新日志
 
+## 2026-12-30 · BW1101（`gfx938`）全量跨代基线与全站体验精修
+
+- **上线 [BW1101 / gfx938 跨代实测基线档案](baselines/bw1100-gfx938.md)**（同版 `DTK 26.04.1` 空闲卡实测）：
+  - **底层微基准与探针**：实测 E01 `float4` 拷贝带宽 **`1798.0 GB/s`（+31.5%）**、96 GiB 显存（+50%）、实测驻留仍封顶 `32 wave/CU`、E04 低驻留 ILP 提速 **`2.45×`**、原生 FP8 MMAC `v_mmac_f32_16x16x32_fp8_fp8` 实测 **`642.81 TFLOPS`**，并确认 `gfx938` 仍强制 `page_size % 64 == 0`（G9 跨代适用）；
+  - **多卡通信（HSW 全互联 vs PCIe）**：8 卡 HSW `64 MiB` RCCL AllReduce 达 **`116.1 GB/s`（`2.45×`）**，生成跨代对比图；
+  - **推理算子对比**：`rocBLAS` Prefill `4096³` 达 **`308.8 TFLOPS`**、Decode `1490.4 GB/s`、MoE Masked 达 **`200.5 TFLOPS`（+24.7%）**、FA2 Prefill 达 **`196.8 TFLOPS`（1.72×~1.97×）**、INT8 W8A8 达 **`476.4 TOPS`**；同时捕捉到 Triton 最优分块跨代反转与 `aiter.gemm_a8w8_opus`（FP8）当前算子库落差（`49 TFLOPS`）。
+- **同步补齐 [`dcu-arch-profile.yaml`](/data/dcu-arch-profile.yaml) 的 `gfx938` 全部字段**，并完成全站脱敏、G1–G9 口径统一、中文粗体解析修复与方法论 L0→L3 响应式漏斗图升级。
+
 ## 2026-12-25 · 双算子主线重构与 Agent 约束层上线
 
 - **BW100（`gfx936`，DTK 26.04.1）14 项微架构专项探针归档**：确认实测驻留封顶 `32 wave/CU`（标称 40）、物理 VGPR 堆 `192 KiB/SIMD`、`scr=0` 与 `__launch_bounds__` 溢出陷阱、SGPR 硬上限 `100` 溢出至 VGPR、`32 KiB` LDS 双缓冲台阶（`1.75×`）、`ds_read_b128` 带宽 `18.39 TB/s`、VALU FP/INT `99.1%` 串行、64 CU 波量化（`1.89×`）及多精度 MMAC 峰值阶梯，归档于 [BW100 基线档案](baselines/bw100-gfx936.md)。
@@ -26,5 +34,5 @@
 
 - **多卡通信-计算重叠与 EP All-to-All 实测**：在已完成 `TP=2/4/8` RCCL AllReduce 与 `Qwen3.6-35B-A3B (TP=2)` 热点拆解的基础上，进一步补充 EP All-to-All 基准、微批次双流通信-计算重叠（Overlap）及 `aiter.fused_allreduce_rmsnorm` 融合收益实测。
 - **历史微基准补齐标准复测**：将 E03（分支发散）、E05（Wave Shuffle）与 E08（融合 RMSNorm）纳入统一复测归档包。
-- **下一代 DCU（BW1100 `gfx938` 及后续）跨代基线**：复跑 E01、E02、E04、E06、E07、E09 与 14 项探针，自动补全 `dcu-arch-profile.yaml` 的跨代对照字段。
+- **下一代 DCU 深度对比与软件栈升级**：在 `DTK 26.10` 上复跑 BW1101（`gfx938`）并追踪 `aiter` 原生 FP8 GEMM 与 `flash_attn` 版本演进；后续新架构到位后继续沿用同口径探针自动补全 `dcu-arch-profile.yaml`。
 - **DCUSIM 仿真与工具链完善**：获取研发侧 DCUSIM 后补全 [2.3 仿真分析](profiling/03-isa-and-sim.md)。

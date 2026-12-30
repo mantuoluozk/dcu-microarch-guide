@@ -129,6 +129,8 @@
 
 针对 MoE 的 **EP All-to-All**，通信流同样受 PCIe 带宽与同步延迟约束；排查时应结合 `hipprof --hip-trace` 识别计算与通信之间的串行空白，优先采用微批次双流拆分（Overlap）或与 RMSNorm 融合（如 `aiter.fused_allreduce_rmsnorm`）。
 
+> **跨代 HSW 全互联对照**：在配备 8 卡 **HSW 高速全互联（`Hops = 1`）** 的 BW1101（`gfx938`）节点上复跑同脚本，**`64 MiB` RCCL AllReduce 有效总线带宽从 PCIe 的 `47.5 GB/s` 跃升至 `116.1 GB/s`（`2.45×`）**；但 `8–128 KiB` 小消息仍受 RCCL 同步下限约束（`53–84 µs`），小 Batch Decode 依然建议优先走 `aiter` 单阶段 IPC 规约。完整对照图与数据见 [BW1101 / gfx938 跨代基线档案](../baselines/bw1100-gfx938.md)。
+
 ---
 
 ## 6. 复现命令

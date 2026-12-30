@@ -63,7 +63,8 @@ export default defineConfig({
         items: [
           { text: '首页导览', link: '/' },
           { text: '性能优化方法论总纲', link: '/00-plan/methodology' },
-          { text: 'BW100 实测基线', link: '/baselines/bw100-gfx936' }
+          { text: 'BW100 实测基线', link: '/baselines/bw100-gfx936' },
+          { text: 'BW1101 跨代实测基线', link: '/baselines/bw1100-gfx938' }
         ]
       },
       {

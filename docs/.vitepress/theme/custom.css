@@ -107,13 +107,19 @@ html {
   }
 }
 
-/* Homepage Editorial Hero (Screen 1 top half, spacious & centered) */
+/* Homepage Editorial Hero (Screen 1 top half, optically centered vertically) */
 .VPHome .VPHero {
   position: relative;
   padding-top: 76px !important;
   padding-bottom: 44px !important;
   scroll-snap-align: start;
   scroll-snap-stop: always;
+}
+@media (min-width: 960px) {
+  .VPHome .VPHero {
+    padding-top: clamp(108px, 12vh, 156px) !important;
+    padding-bottom: 56px !important;
+  }
 }
 .VPHome .VPHero::before {
   content: "";
@@ -172,8 +178,8 @@ html {
 }
 @media (min-width: 960px) {
   .VPHome .VPFeatures {
-    min-height: calc(100vh - var(--vp-nav-height) - 360px);
-    padding-bottom: 72px !important;
+    min-height: calc(100vh - var(--vp-nav-height) - 430px);
+    padding-bottom: 64px !important;
   }
 }
 .VPHome .VPFeatures .VPFeature {

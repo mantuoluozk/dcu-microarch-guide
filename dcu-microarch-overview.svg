@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 560" fill="none">
+  <defs>
+    <linearGradient id="dieStroke" x1="24" y1="20" x2="1056" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="50%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+    <linearGradient id="mmacBg" x1="72" y1="256" x2="640" y2="306" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="cpBg" x1="56" y1="68" x2="1024" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#eff6ff"/>
+      <stop offset="100%" stop-color="#f0fdfa"/>
+    </linearGradient>
+    <filter id="softShadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Outer Canvas (Light Architectural Blueprint Card) -->
+  <rect x="14" y="14" width="1052" height="532" rx="22" fill="#f8fafc" stroke="url(#dieStroke)" stroke-width="2" filter="url(#softShadow)"/>
+
+  <!-- Header Strip -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Microsoft YaHei', sans-serif">
+    <text x="44" y="50" fill="#0f172a" font-size="18" font-weight="800" letter-spacing="0.2">海光 DCU 片上微架构与存储互联全景</text>
+    <rect x="760" y="28" width="128" height="28" rx="14" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+    <text x="824" y="46.5" fill="#1d4ed8" font-size="12.5" font-weight="700" text-anchor="middle">BW100 · gfx936</text>
+    <rect x="900" y="28" width="136" height="28" rx="14" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.2"/>
+    <text x="968" y="46.5" fill="#0f766e" font-size="12.5" font-weight="700" text-anchor="middle">BW1101 · gfx938</text>
+  </g>
+
+  <!-- Layer 0: Host -> Command Processor & Block Dispatcher -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Microsoft YaHei', sans-serif" text-anchor="middle">
+    <rect x="44" y="70" width="992" height="44" rx="10" fill="url(#cpBg)" stroke="#93c5fd" stroke-width="1.4"/>
+    <text x="540" y="90" fill="#1e3a8a" font-size="14" font-weight="700">Host（PyTorch / SGLang / vLLM）→ AQL 硬件队列 → Command Processor (CP) 与 Block 派发器</text>
+    <text x="540" y="106" fill="#475569" font-size="11.5">将 Grid 按 Block 派发至 64 个 CU · 单次 Launch 固定开销 ~3 µs（HIP Graph / 算子融合消气泡）· 碎 Block 派发上限 ~3.86 ns/块</text>
+  </g>
+
+  <!-- Dispatch arrows -->
+  <path d="M356 114 V130 M860 114 V130" stroke="#3b82f6" stroke-width="2" stroke-dasharray="4 3"/>
+
+  <!-- Layer 1 Left: Expanded CU 0 (Detailed Microarchitecture) -->
+  <rect x="44" y="132" width="632" height="248" rx="14" fill="#ffffff" stroke="#3b82f6" stroke-width="1.6"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Microsoft YaHei', sans-serif">
+    <text x="64" y="158" fill="#1d4ed8" font-size="14.5" font-weight="800">CU 0 · 计算单元内部结构（展开）</text>
+    <text x="656" y="158" fill="#475569" font-size="12" font-weight="600" text-anchor="end">Wave64 · 标称 40 / 实测封顶 32 wave/CU</text>
+
+    <!-- Sub-row 1: Wave Scheduler + Scalar Path -->
+    <rect x="64" y="170" width="592" height="36" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="360" y="193" fill="#0f172a" font-size="13" font-weight="700" text-anchor="middle">Wavefront 调度器（单拍 4 wave 零开销切换） |  SALU 标量单元  |  SGPR（100/wave） |  EXEC / VCC / SCC</text>
+
+    <!-- Sub-row 2: 4x SIMD Units + VGPR Pools -->
+    <g text-anchor="middle">
+      <rect x="64" y="216" width="140" height="46" rx="8" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
+      <text x="134" y="236" fill="#1d4ed8" font-size="13.5" font-weight="800">SIMD 0</text>
+      <text x="134" y="253" fill="#475569" font-size="11.2">16-wide · 192 KiB VGPR</text>
+
+      <rect x="214.6" y="216" width="140" height="46" rx="8" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
+      <text x="284.6" y="236" fill="#1d4ed8" font-size="13.5" font-weight="800">SIMD 1</text>
+      <text x="284.6" y="253" fill="#475569" font-size="11.2">16-wide · 192 KiB VGPR</text>
+
+      <rect x="365.3" y="216" width="140" height="46" rx="8" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
+      <text x="435.3" y="236" fill="#1d4ed8" font-size="13.5" font-weight="800">SIMD 2</text>
+      <text x="435.3" y="253" fill="#475569" font-size="11.2">16-wide · 192 KiB VGPR</text>
+
+      <rect x="516" y="216" width="140" height="46" rx="8" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2"/>
+      <text x="586" y="236" fill="#1d4ed8" font-size="13.5" font-weight="800">SIMD 3</text>
+      <text x="586" y="253" fill="#475569" font-size="11.2">16-wide · 192 KiB VGPR</text>
+    </g>
+
+    <!-- Sub-row 3: Execution Engines (VALU/SFU + MMAC) -->
+    <rect x="64" y="272" width="236" height="46" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="182" y="292" fill="#0f172a" font-size="13" font-weight="700" text-anchor="middle">VALU + SFU 向量/超越单元</text>
+    <text x="182" y="309" fill="#64748b" font-size="11" text-anchor="middle">FP32 20~21 TF · FP/INT 99% 串行</text>
+
+    <rect x="310" y="272" width="346" height="46" rx="8" fill="url(#mmacBg)"/>
+    <text x="483" y="292" fill="#ffffff" font-size="13.5" font-weight="800" text-anchor="middle">MMAC 矩阵乘加引擎（Wave64 协同）</text>
+    <text x="483" y="309" fill="#ccfbf1" font-size="11.5" font-weight="600" text-anchor="middle">FP16 333.5 TF · INT8 662.8 TOPS · BW1101 FP8 642.8 TF</text>
+
+    <!-- Sub-row 4: CU Local Memory (LDS + L1) -->
+    <rect x="64" y="326" width="290" height="42" rx="8" fill="#f0fdfa" stroke="#14b8a6" stroke-width="1.3"/>
+    <text x="209" y="345" fill="#0f766e" font-size="13" font-weight="800" text-anchor="middle">LDS 本地共享内存 · 64 KiB / CU</text>
+    <text x="209" y="361" fill="#475569" font-size="11" text-anchor="middle">32 Banks · 32 KiB 双块台阶 · XOR Swizzle / ds_read_b128</text>
+
+    <rect x="366" y="326" width="290" height="42" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+    <text x="511" y="345" fill="#1d4ed8" font-size="13" font-weight="800" text-anchor="middle">L1 硬件自动缓存（CU 私有）</text>
+    <text x="511" y="361" fill="#475569" font-size="11" text-anchor="middle">向量数据 vL1 32 KiB · 标量 sL1 16 KiB · 指令 iL1 32 KiB</text>
+  </g>
+
+  <!-- Layer 1 Right: Parallel CU Array (CU 1 .. CU 63) + Dual-Gen Key Anchors -->
+  <rect x="692" y="132" width="344" height="248" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Microsoft YaHei', sans-serif">
+    <text x="712" y="158" fill="#334155" font-size="14" font-weight="800">并行 CU 阵列（CU 1 … CU 63）</text>
+
+    <!-- 3x2 CU tiles -->
+    <g text-anchor="middle" font-size="12" font-weight="700">
+      <rect x="712" y="170" width="96" height="32" rx="7" fill="#f1f5f9" stroke="#cbd5e1"/><text x="760" y="190" fill="#334155">CU 1</text>
+      <rect x="816" y="170" width="96" height="32" rx="7" fill="#f1f5f9" stroke="#cbd5e1"/><text x="864" y="190" fill="#334155">CU 2</text>
+      <rect x="920" y="170" width="96" height="32" rx="7" fill="#f1f5f9" stroke="#cbd5e1"/><text x="968" y="190" fill="#334155">CU 3</text>
+      <rect x="712" y="210" width="96" height="32" rx="7" fill="#f1f5f9" stroke="#cbd5e1"/><text x="760" y="230" fill="#334155">CU 4</text>
+      <rect x="816" y="210" width="96" height="32" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="3 2"/><text x="864" y="230" fill="#64748b">… 共 64 CU …</text>
+      <rect x="920" y="210" width="96" height="32" rx="7" fill="#f1f5f9" stroke="#cbd5e1"/><text x="968" y="230" fill="#334155">CU 63</text>
+    </g>
+
+    <!-- Dual-Gen Comparison Card inside right box -->
+    <rect x="712" y="256" width="304" height="110" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+    <text x="726" y="278" fill="#0f172a" font-size="12.5" font-weight="800">双代核心硬件红线与演进（同 DTK 26.04.1）</text>
+    <text x="726" y="298" fill="#475569" font-size="11.5">• 驻留与波量化：两代均封顶 32 wave/CU，64→65 块慢 1.89×</text>
+    <text x="726" y="317" fill="#475569" font-size="11.5">• 寄存器红线：VGPR ≤ 256（scr=0），严禁盲加 launch_bounds</text>
+    <text x="726" y="336" fill="#0f766e" font-size="11.5" font-weight="700">• BW1101 升级：96 GiB 显存 · +31.5% 带宽 · 原生 FP8 MMAC</text>
+    <text x="726" y="355" fill="#1d4ed8" font-size="11.5" font-weight="600">• PagedAttention：两代均强制 page_size % 64 == 0（G9）</text>
+  </g>
+
+  <!-- On-Chip Crossbar Arrows -->
+  <path d="M360 380 V398 M864 380 V398" stroke="#d97706" stroke-width="2.2"/>
+  <text x="612" y="394" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="600" text-anchor="middle">片上高速一致互联总线（On-Chip Crossbar）</text>
+
+  <!-- Layer 2: Shared L2 Cache -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Microsoft YaHei', sans-serif" text-anchor="middle">
+    <rect x="44" y="400" width="992" height="44" rx="10" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="540" y="419" fill="#b45309" font-size="14" font-weight="800">全卡共享 L2 Cache · 8 MiB（64 CU 共享）</text>
+    <text x="540" y="436" fill="#78350f" font-size="11.5">GEMM 通过 GROUP_M 块重排将 TCC 命中率从 75.0% 提至 86.6% · 冷权重用 __builtin_nontemporal_load (glc slc) 保护热激活</text>
+  </g>
+
+  <!-- Off-Chip Arrows -->
+  <path d="M292 444 V460 M788 444 V460" stroke="#475569" stroke-width="2"/>
+
+  <!-- Layer 3: Off-Chip HBM & Multi-Card Interconnect -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Microsoft YaHei', sans-serif" text-anchor="middle">
+    <rect x="44" y="462" width="486" height="64" rx="12" fill="#0f172a"/>
+    <text x="287" y="487" fill="#f8fafc" font-size="14.5" font-weight="800">片外 HBM 高带宽显存（模型权重 · 激活 · KV Cache）</text>
+    <text x="287" y="510" fill="#93c5fd" font-size="12.5" font-weight="600">BW100：64 GiB · float4 1367 GB/s   →   BW1101：96 GiB · float4 1798 GB/s (+31.5%)</text>
+
+    <rect x="550" y="462" width="486" height="64" rx="12" fill="#0f292b" stroke="#14b8a6" stroke-width="1.4"/>
+    <text x="793" y="487" fill="#f8fafc" font-size="14.5" font-weight="800">8 卡多卡互联（TP AllReduce · MoE EP All-to-All）</text>
+    <text x="793" y="510" fill="#5eead4" font-size="12.5" font-weight="600">BW100 PCIe 47.5 GB/s   →   BW1101 HSW 全互联 116.1 GB/s (2.45×) · EP=8 84.8 GB/s</text>
+  </g>
+</svg>

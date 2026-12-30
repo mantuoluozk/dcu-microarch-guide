@@ -35,37 +35,51 @@ features:
     linkText: 查看案例与方法论
 ---
 
-## 海光 DCU 微架构全景图
+<div class="home-section">
+  <div class="home-section-head">
+    <span class="home-eyebrow">Architecture</span>
+    <h2>海光 DCU 微架构全景</h2>
+    <p class="home-section-sub">从 Host / CP 派发到 64 CU 内部执行单元、LDS/L1/L2 存储层级、HBM 与多卡 HSW 互联的完整数据通路</p>
+  </div>
+  <div class="arch-stage">
 
 ![海光 DCU 片上微架构与存储互联全景（BW100 gfx936 与 BW1101 gfx938）](/dcu-microarch-overview.svg)
 
-## BW100（`gfx936`）& BW1101（`gfx938`）双代实测一览 {#bw100-gfx936-实测锚点一览}
+  </div>
+</div>
 
-<div class="kpi-grid">
-  <div class="kpi-card">
-    <div class="kpi-value">64 CU · Wave64</div>
-    <div class="kpi-label">并行硬件与显存</div>
-    <div class="kpi-sub">两代实测均 32 wave/CU · 64 → 96 GiB HBM</div>
+<div class="home-section" id="bw100-gfx936-实测锚点一览">
+  <div class="home-section-head">
+    <span class="home-eyebrow">Verified Benchmarks</span>
+    <h2>BW100（gfx936）→ BW1101（gfx938）双代实测一览</h2>
+    <p class="home-section-sub">同版 DTK 26.04.1 软件栈下空闲单卡与 8 卡全互联逐项实测，所有数据均附源码与复现命令</p>
   </div>
-  <div class="kpi-card">
-    <div class="kpi-value">1367 → 1798 GB/s</div>
-    <div class="kpi-label">float4 有效拷贝带宽</div>
-    <div class="kpi-sub">E01 逻辑 512 MiB · BW1101 提升 +31.5%</div>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-value">333.5 / 642.8 TF</div>
-    <div class="kpi-label">MMAC 峰值算力</div>
-    <div class="kpi-sub">BW100 FP16 · BW1101 解锁原生 FP8</div>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-value">257 → 308.8 TF</div>
-    <div class="kpi-label">4096³ 端到端 GEMM</div>
-    <div class="kpi-sub">FP16 rocBLAS · INT8 W8A8 达 476.4 TOPS</div>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-value">47.5 → 116.1 GB/s</div>
-    <div class="kpi-label">8 卡多卡互联带宽</div>
-    <div class="kpi-sub">RCCL 64 MiB · PCIe vs HSW 全互联（2.45×）</div>
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-value">64 CU · Wave64</div>
+      <div class="kpi-label">并行硬件与显存</div>
+      <div class="kpi-sub">两代均实测 32 wave/CU · 64 → 96 GiB HBM</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-value">1367 → 1798 GB/s</div>
+      <div class="kpi-label">float4 有效拷贝带宽</div>
+      <div class="kpi-sub">E01 逻辑 512 MiB · BW1101 提升 +31.5%</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-value">333.5 / 642.8 TF</div>
+      <div class="kpi-label">MMAC 峰值算力</div>
+      <div class="kpi-sub">BW100 FP16 · BW1101 解锁原生 FP8</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-value">257 → 308.8 TF</div>
+      <div class="kpi-label">4096³ 端到端 GEMM</div>
+      <div class="kpi-sub">FP16 rocBLAS · INT8 W8A8 达 476.4 TOPS</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-value">47.5 → 116.1 GB/s</div>
+      <div class="kpi-label">8 卡多卡互联带宽</div>
+      <div class="kpi-sub">RCCL 64 MiB · PCIe vs HSW 全互联（2.45×）</div>
+    </div>
   </div>
 </div>
 
@@ -83,10 +97,23 @@ features:
 
 :::
 
-## 按角色快速切入
-
-| 你的目标 | 推荐路径 |
-|---|---|
-| **系统入门 DCU 微架构** | [优化方法论总纲](00-plan/methodology.md) → [1.1–1.6 双算子原理篇](01-overview/software-stack.md) |
-| **算子调优 / 跨代查数** | [BW100](baselines/bw100-gfx936.md) & [BW1101 基线](baselines/bw1100-gfx938.md) → [Profiling 工具链](profiling/01-toolchain-overview.md) → [E01–E10 实验](labs/index.md) |
-| **接入 AI Coding Agent** | [Agent 微架构约束卡（YAML + G1–G9）](05-modeling/auto-analysis.md) · [研究路线图](roadmap.md) |
+<div class="home-section">
+  <div class="home-section-head">
+    <span class="home-eyebrow">Quick Start</span>
+    <h2>按角色快速切入</h2>
+  </div>
+  <div class="role-grid">
+    <div class="role-card">
+      <div class="role-title">系统入门 DCU 微架构</div>
+      <div class="role-links"><a href="./00-plan/methodology.html">优化方法论总纲</a> → <a href="./01-overview/software-stack.html">1.1–1.6 双算子原理篇</a></div>
+    </div>
+    <div class="role-card">
+      <div class="role-title">算子调优与跨代查数</div>
+      <div class="role-links"><a href="./baselines/bw100-gfx936.html">BW100</a> &amp; <a href="./baselines/bw1100-gfx938.html">BW1101 基线</a> → <a href="./profiling/01-toolchain-overview.html">Profiling 工具链</a> → <a href="./labs/">E01–E10</a></div>
+    </div>
+    <div class="role-card">
+      <div class="role-title">接入 AI Coding Agent</div>
+      <div class="role-links"><a href="./05-modeling/auto-analysis.html">Agent 约束卡（YAML + G1–G9）</a> · <a href="./roadmap.html">研究路线图</a></div>
+    </div>
+  </div>
+</div>

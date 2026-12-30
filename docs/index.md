@@ -10,16 +10,13 @@ hero:
     alt: DCU 微架构与 Roofline 示意图
   actions:
     - theme: brand
-      text: 阅读优化方法论总纲
+      text: 阅读方法论
       link: /00-plan/methodology
     - theme: alt
-      text: 从 1.1 开始读原理
-      link: /01-overview/software-stack
-    - theme: alt
-      text: 双代实测基线对照
+      text: 双代实测基线
       link: /baselines/bw1100-gfx938
     - theme: alt
-      text: Agent 微架构约束卡
+      text: Agent 约束卡
       link: /05-modeling/auto-analysis
 
 features:

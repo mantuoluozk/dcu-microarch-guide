@@ -97,11 +97,22 @@
   .VPNavBar .VPNavBarMenuLink { padding: 0 6px; }
 }
 
-/* Homepage Editorial Hero (Centered, zero right-side dead space) */
+/* Smooth scrolling + gentle desktop proximity snap on homepage */
+html {
+  scroll-behavior: smooth;
+}
+@media (min-width: 1024px) {
+  html:has(.VPHome) {
+    scroll-snap-type: y proximity;
+  }
+}
+
+/* Homepage Editorial Hero (Screen 1 top half, spacious & centered) */
 .VPHome .VPHero {
   position: relative;
-  padding-top: 64px !important;
-  padding-bottom: 44px !important;
+  padding-top: 84px !important;
+  padding-bottom: 52px !important;
+  scroll-snap-align: start;
 }
 .VPHome .VPHero::before {
   content: "";
@@ -132,29 +143,32 @@
   text-align: center !important;
 }
 .VPHome .VPHero .name {
-  font-size: clamp(2.1rem, 4.2vw, 3.35rem) !important;
+  font-size: clamp(2.25rem, 4.4vw, 3.5rem) !important;
   line-height: 1.15 !important;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 .VPHome .VPHero .text {
-  font-size: clamp(1.35rem, 2.5vw, 2.05rem) !important;
-  line-height: 1.3 !important;
-  margin-top: 6px !important;
+  font-size: clamp(1.35rem, 2.4vw, 2.0rem) !important;
+  line-height: 1.32 !important;
+  margin-top: 8px !important;
   font-weight: 700 !important;
 }
 .VPHome .VPHero .tagline {
   max-width: 680px !important;
-  font-size: 1.02rem !important;
-  line-height: 1.65 !important;
-  margin-top: 14px !important;
+  font-size: 1.04rem !important;
+  line-height: 1.7 !important;
+  margin-top: 16px !important;
 }
 .VPHome .VPHero .actions {
   justify-content: center !important;
-  padding-top: 24px !important;
-  gap: 10px;
+  padding-top: 28px !important;
+  gap: 12px;
 }
 
-/* Feature cards polish */
+/* Feature cards polish + generous Screen 1 bottom breathing room */
+.VPHome .VPFeatures {
+  padding-bottom: 56px !important;
+}
 .VPHome .VPFeatures .VPFeature {
   border-radius: 14px;
   border: 1px solid var(--vp-c-divider);
@@ -166,18 +180,31 @@
   box-shadow: 0 10px 26px -12px rgba(15, 23, 42, 0.14);
 }
 
-/* Homepage unified editorial sections */
+/* Homepage 3-screen rhythm */
 .VPHome .vp-doc h2 {
   border-top: none !important;
   margin-top: 0 !important;
   padding-top: 0 !important;
 }
-.home-section {
-  margin: 3.25rem 0 0;
+.home-screen {
+  position: relative;
+  padding: 72px 0 80px;
+  border-top: 1px solid var(--vp-c-divider);
+  scroll-margin-top: var(--vp-nav-height);
+  scroll-snap-align: start;
+}
+@media (min-width: 960px) {
+  .home-screen {
+    min-height: calc(100vh - var(--vp-nav-height));
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 80px 0 88px;
+  }
 }
 .home-section-head {
   text-align: center;
-  margin-bottom: 1.5rem;
+  margin-bottom: 2.25rem;
 }
 .home-eyebrow {
   display: inline-block;
@@ -187,22 +214,93 @@
   text-transform: uppercase;
   color: var(--vp-c-brand-1);
   background: var(--vp-c-brand-soft);
-  padding: 3px 10px;
+  padding: 4px 12px;
   border-radius: 999px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .home-section-head h2 {
-  font-size: 1.55rem !important;
+  font-size: clamp(1.5rem, 2.4vw, 1.95rem) !important;
   font-weight: 800 !important;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   margin: 0 !important;
-  line-height: 1.3 !important;
+  line-height: 1.28 !important;
 }
 .home-section-sub {
-  margin: 6px auto 0 !important;
-  max-width: 640px;
-  font-size: 0.92rem;
+  margin: 10px auto 0 !important;
+  max-width: 660px;
+  font-size: 0.96rem;
+  line-height: 1.65;
   color: var(--vp-c-text-2);
+}
+
+/* Subtle next-screen cue link */
+.screen-cue {
+  display: flex;
+  justify-content: center;
+  margin-top: 2rem;
+}
+.screen-cue a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  text-decoration: none !important;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  transition: color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+.screen-cue a:hover {
+  color: var(--vp-c-brand-1);
+  border-color: var(--vp-c-brand-1);
+  transform: translateY(2px);
+}
+
+/* Floating 3-screen quick nav on right edge (desktop only) */
+.screen-nav {
+  display: none;
+}
+@media (min-width: 1280px) {
+  .screen-nav {
+    position: fixed;
+    right: 22px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 20;
+    padding: 10px 8px;
+    border-radius: 999px;
+    background: var(--vp-c-bg-soft);
+    border: 1px solid var(--vp-c-divider);
+    box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.14);
+  }
+  .screen-nav a {
+    display: block;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: var(--vp-c-text-3);
+    opacity: 0.45;
+    transition: transform 0.18s ease, background-color 0.18s ease, opacity 0.18s ease;
+  }
+  .screen-nav a:hover {
+    background: var(--vp-c-brand-1);
+    opacity: 1;
+    transform: scale(1.35);
+  }
+}
+
+/* Compact quick-start strip at bottom of Screen 3 */
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin: 2rem 0 0;
 }
 
 /* Full-width architecture stage */
@@ -272,13 +370,6 @@
   line-height: 1.45;
 }
 
-/* Role-based 3-column quick-start strip */
-.role-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 14px;
-  margin: 0 0 1.5rem;
-}
 .role-card {
   padding: 18px 20px;
   border-radius: 14px;

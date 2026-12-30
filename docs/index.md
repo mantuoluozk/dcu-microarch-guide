@@ -35,9 +35,19 @@ features:
     linkText: 查看案例与方法论
 ---
 
-<div class="home-section">
+<nav class="screen-nav" aria-label="首页三屏导航">
+  <a href="#top" title="第 1 屏 · 概览与模块"></a>
+  <a href="#screen-arch" title="第 2 屏 · 微架构全景"></a>
+  <a href="#bw100-gfx936-实测锚点一览" title="第 3 屏 · 双代实测与切入"></a>
+</nav>
+
+<div class="screen-cue" style="margin-top: 0; margin-bottom: 2.25rem;">
+  <a href="#screen-arch">↓ 向下浏览：海光 DCU 微架构全景图</a>
+</div>
+
+<section class="home-screen" id="screen-arch">
   <div class="home-section-head">
-    <span class="home-eyebrow">Architecture</span>
+    <span class="home-eyebrow">02 · Architecture</span>
     <h2>海光 DCU 微架构全景</h2>
     <p class="home-section-sub">从 Host / CP 派发到 64 CU 内部执行单元、LDS/L1/L2 存储层级、HBM 与多卡 HSW 互联的完整数据通路</p>
   </div>
@@ -46,11 +56,14 @@ features:
 ![海光 DCU 片上微架构与存储互联全景（BW100 gfx936 与 BW1101 gfx938）](/dcu-microarch-overview.svg)
 
   </div>
-</div>
+  <div class="screen-cue">
+    <a href="#bw100-gfx936-实测锚点一览">↓ 下一屏：BW100 &amp; BW1101 双代实测数据</a>
+  </div>
+</section>
 
-<div class="home-section" id="bw100-gfx936-实测锚点一览">
+<section class="home-screen" id="bw100-gfx936-实测锚点一览">
   <div class="home-section-head">
-    <span class="home-eyebrow">Verified Benchmarks</span>
+    <span class="home-eyebrow">03 · Benchmarks &amp; Quick Start</span>
     <h2>BW100（gfx936）→ BW1101（gfx938）双代实测一览</h2>
     <p class="home-section-sub">同版 DTK 26.04.1 软件栈下空闲单卡与 8 卡全互联逐项实测，所有数据均附源码与复现命令</p>
   </div>
@@ -81,7 +94,6 @@ features:
       <div class="kpi-sub">RCCL 64 MiB · PCIe vs HSW 全互联（2.45×）</div>
     </div>
   </div>
-</div>
 
 ::: details 查看完整双代数据口径与来源链接
 
@@ -97,11 +109,6 @@ features:
 
 :::
 
-<div class="home-section">
-  <div class="home-section-head">
-    <span class="home-eyebrow">Quick Start</span>
-    <h2>按角色快速切入</h2>
-  </div>
   <div class="role-grid">
     <div class="role-card">
       <div class="role-title">系统入门 DCU 微架构</div>
@@ -116,4 +123,4 @@ features:
       <div class="role-links"><a href="./05-modeling/auto-analysis.html">Agent 约束卡（YAML + G1–G9）</a> · <a href="./roadmap.html">研究路线图</a></div>
     </div>
   </div>
-</div>
+</section>

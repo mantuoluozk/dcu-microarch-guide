@@ -31,7 +31,7 @@ BW100 单卡实测结果（`B = 1, Hq = 32, Hkv = 8, D = 128, BF16, causal = Tru
 
 Decode 阶段每步只查询 1 个新 token，却要完整扫描全部历史 KV Cache。以 `Qwen3-8B`（GQA `32:8`）为例，相比传统 MHA（`32:32`），GQA 将每层 KV 头数压缩至 `1/4`，直接把 Decode KV HBM 读取量降低 **4 倍**；即便如此，在 `B = 16, S_kv = 8192, Hkv = 8, D = 128, BF16` 下，单层单步仍需读取 `16 × 2 × 8 × 128 × 8192 × 2 B = 512 MiB` KV 数据（按 BW100 `1.29 ~ 1.37 TB/s` 理论上限，耗时下限约 `0.38 ~ 0.40 ms`），属于纯粹的 **HBM 带宽受限（Memory-bound）** 算子；其中页面内通常采用 `BSHD / NHD`（最后一维 `head_dim = 128` 连续）布局，以确保 Wave64 沿 `D` 维发起 128-bit 合并加载。
 
-在 BW100 上使用 `flash_attn.flash_attn_with_kvcache` 构造**随机打乱的离散页表（`block_table`，`page_size = 64`）**模拟真实服务碎片化后的 PagedAttention 读取，实测有效 KV 带宽：
+在 BW100 上使用 `flash_attn.flash_attn_with_kvcache` 构造<strong>随机打乱的离散页表（<code>block_table</code>，<code>page_size = 64</code>）</strong>模拟真实服务碎片化后的 PagedAttention 读取，实测有效 KV 带宽：
 
 | Batch Size `B` | 历史长度 `S_kv` | KV 读取总量 (MiB) | BW100 实测耗时 (ms) | **有效 KV 带宽 (GB/s)** | 占 E01 拷贝上限 (`1367 GB/s`) 比例 |
 |---:|---:|---:|---:|---:|---:|

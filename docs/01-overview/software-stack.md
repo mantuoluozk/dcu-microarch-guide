@@ -35,7 +35,7 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 | **算子 A：`Residual Add` → `Fused Add + RMSNorm`** | 访存密集型（Decode 与 Prefill 均高频出现） | **1.1** Grid/Block 映射、Launch 开销与碎 Block 派发瓶颈；<br>**1.2** 4 组 SIMD、SGPR/VGPR、VALU/SFU 与 `EXEC` 掩码；<br>**1.3 上半节** 合并访存、`float4`、算子融合省 HBM 往返、Wave Shuffle 与 LDS 跨波规约 |
 | **算子 B：`Linear`（`Tiled FP16 GEMM`）** | 计算密集型（Prefill 大 `M`）与窄矩阵（Decode 小 `M`） | **1.3 下半节** LDS 分块复用、Bank Conflict（Padding / XOR Swizzle）、双缓冲与 32 KiB 驻留台阶；<br>**1.4** VGPR 累加器、LDS 与 Occupancy 的资源权衡，以及双算子 Roofline 对照；<br>**1.5** `16×16×16` MMAC Lane 布局、VGPR 打包、K 维累加与完整 Tiled GEMM 骨架 |
 
-本节从算子 A 最简形态——**残差相加 `out = x + y`**切入。在 BW100 上，仅修改每块线程数（`256 / 128 / 64`）：处理 1 行数据时三者耗时接近，但处理 128 行时，慢的版本耗时是快的 **3.45 倍**。下面先看代码到硬件的全链路，再定位这 3.45 倍差距的硬件根因。
+本节从算子 A 最简形态——<strong>残差相加 <code>out = x + y</code></strong>切入。在 BW100 上，仅修改每块线程数（`256 / 128 / 64`）：处理 1 行数据时三者耗时接近，但处理 128 行时，慢的版本耗时是快的 **3.45 倍**。下面先看代码到硬件的全链路，再定位这 3.45 倍差距的硬件根因。
 
 ## 2. 全景视角：一行模型代码如何落到 DCU 硬件上 {#_1-2-dcu-的物理硬件组织}
 

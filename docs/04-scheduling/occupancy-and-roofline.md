@@ -92,7 +92,7 @@ $$\text{Blocks/CU} = \min\big(\text{LDS 上限},\; \text{VGPR 上限},\; \text{S
 ### 2.1 分清两层“时间片”：微观周期切换 vs 宏观服务调度
 
 工程师常把 CPU 操作系统的“时间片”直觉带到 DCU 上，但两者在硬件机制上完全不同：
-- **微观层（CU 内，单时钟周期级零开销切换）**：CPU 线程切换需要把寄存器压栈保存到内存、再恢复新线程上下文，耗时在微秒级，因此操作系统必须给每个线程分配毫秒级时间片。而在 DCU 的 CU 内部，所有驻留 wave（BW100 最多 `32 wave/CU`）的 SGPR 与 VGPR **全部物理常驻在寄存器堆内**（`192 KiB/SIMD`）。硬件调度器在**每一个时钟周期（1 cycle）**就能零切换开销地选中另一个已就绪的 wave 发射下一条指令。驻留数之所以受限于寄存器堆容量，正是为了换取这种周期级零开销切换。
+- **微观层（CU 内，单时钟周期级零开销切换）**：CPU 线程切换需要把寄存器压栈保存到内存、再恢复新线程上下文，耗时在微秒级，因此操作系统必须给每个线程分配毫秒级时间片。而在 DCU 的 CU 内部，所有驻留 wave（BW100 最多 `32 wave/CU`）的 SGPR 与 VGPR **全部物理常驻在寄存器堆内**（`192 KiB/SIMD`）。硬件调度器在<strong>每一个时钟周期（1 cycle）</strong>就能零切换开销地选中另一个已就绪的 wave 发射下一条指令。驻留数之所以受限于寄存器堆容量，正是为了换取这种周期级零开销切换。
 - **宏观层（推理服务层，毫秒级调度时间片）**：面向线上多用户并发时，一个长提示词 Prefill 若一次性独占 64 CU 数百毫秒，会直接卡死同机其他请求的 Decode 响应。因此 SGLang / vLLM 在框架层通过 **Continuous Batching** 与 **Chunked Prefill**，把长 Prefill 切分成固定 token 数的毫秒级时间片，与 Decode 步交错下发（见 [优化方法论总纲](../00-plan/methodology.md)）。
 
 ### 2.2 三级流水线：一切优化本质上都在消除流水线气泡
@@ -107,7 +107,7 @@ $$\text{Blocks/CU} = \min\big(\text{LDS 上限},\; \text{VGPR 上限},\; \text{S
 
 ### 2.3 填补第 1 / 2 级流水线气泡的两条路径（TLP vs ILP）与 GEMM 权衡
 
-聚焦到 CU 内部，当某条加载或矩阵指令的结果尚未写回 VGPR、当前依赖链出现气泡时，硬件和编译器有两条互补的**延迟隐藏（Latency Hiding）**手段：
+聚焦到 CU 内部，当某条加载或矩阵指令的结果尚未写回 VGPR、当前依赖链出现气泡时，硬件和编译器有两条互补的<strong>延迟隐藏（Latency Hiding）</strong>手段：
 
 1. **线程级并行（TLP，跨 wave 周期级切换）**：当 Wave A 卡在 `s_waitcnt` 或指令依赖上时，调度器下一拍立刻切去发射同一 SIMD 上另一个已就绪的 Wave B。TLP 依赖足够高的 **Occupancy**（即足够多的驻留 wave）。
 2. **指令级并行（ILP，同 wave 内发射多条独立指令）**：在同一个 Wave A 内，如果多条显存加载或多次乘加更新的是彼此独立的寄存器（例如提前预取下一块 Tile，或在 GEMM 中让同一个 wave 同时维护 `4` 或 `8` 组互不依赖的 MMAC 累加器），调度器无需等待前一条写回即可连续发射后续指令。ILP 通常消耗更多 **VGPR**。
@@ -115,7 +115,7 @@ $$\text{Blocks/CU} = \min\big(\text{LDS 上限},\; \text{VGPR 上限},\; \text{S
 <MicroarchDiagram kind="latency" />
 
 这直接回答了开篇关于 GEMM 的两个问题：
-- **为什么 `rocBLAS` 只驻留 1 个 Block（`212 VGPR`、`64 KiB LDS`）仍能跑出 `257.08 TFLOPS`？** 因为它把寄存器全部投入到更大的**寄存器分块（Register Blocking）**和独立的 MMAC 累加链中（高 ILP），同时用 64 KiB LDS 充分缓存 A/B 面板并完成高复用，即便单 CU 只有 1 个 Block，波内和块内已有足够多的就绪指令把 MMAC 与 LDS 管线填满。
+- **为什么 `rocBLAS` 只驻留 1 个 Block（`212 VGPR`、`64 KiB LDS`）仍能跑出 `257.08 TFLOPS`？** 因为它把寄存器全部投入到更大的<strong>寄存器分块（Register Blocking）</strong>和独立的 MMAC 累加链中（高 ILP），同时用 64 KiB LDS 充分缓存 A/B 面板并完成高复用，即便单 CU 只有 1 个 Block，波内和块内已有足够多的就绪指令把 MMAC 与 LDS 管线填满。
 - **为什么 Triton GEMM 把 `BK` 从 32 降到 16 后 VGPR 降了（`144 → 112`），反而变慢（`1.4120 → 1.4973 ms`）？** 缩小 `BK` 虽然减少了单轮 LDS 与寄存器压力，却把 `K=4096` 的外层循环分段数从 `128` 翻倍到 `256`，引入更多循环控制、地址更新和同步开销，而原本的瓶颈并不是 Occupancy 不足。
 
 工程取舍原则很清晰：**在保证 `scr == 0`（零溢出）的前提下，高 Occupancy 只是隐藏延迟的手段之一；对计算密集型 GEMM，只要波内 ILP 与数据复用足以填满执行流水线，牺牲部分 Occupancy 换取更大的寄存器/LDS 分块往往收益更高。**

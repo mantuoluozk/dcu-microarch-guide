@@ -11,6 +11,7 @@ defineProps<{
     | 'pipeline'
     | 'latency'
     | 'mmac'
+    | 'funnel'
 }>()
 </script>
 
@@ -280,6 +281,46 @@ defineProps<{
       </p>
     </div>
     <figcaption>对应 experiments/tutorial_mmac_tile.hip 在 BW100 上逐项通过 256 元素校验的精确映射。</figcaption>
+  </figure>
+
+  <figure v-else-if="kind === 'funnel'" class="microarch-figure">
+    <div class="funnel-wrap" role="list" aria-label="L0 至 L3 四层流水线气泡消除漏斗">
+      <div class="funnel-tier f0" role="listitem">
+        <div class="funnel-head">
+          <span class="funnel-badge b0">L0 · 服务调度层</span>
+          <span class="funnel-scale">ms ~ s 级时间片</span>
+        </div>
+        <p class="funnel-desc">排队延迟 / Prefill 阻塞 Decode / Prefix Cache 未命中</p>
+      </div>
+      <div class="funnel-gate">↓ 确认服务层无严重排队与长尾阻塞后</div>
+
+      <div class="funnel-tier f1" role="listitem">
+        <div class="funnel-head">
+          <span class="funnel-badge b1">L1 · 系统派发层</span>
+          <span class="funnel-scale">10 ~ 100 µs 级</span>
+        </div>
+        <p class="funnel-desc">Host 派发气泡（GPU Busy &lt; 80%）/ 碎 Kernel 启动 / 多卡通信气泡</p>
+      </div>
+      <div class="funnel-gate">↓ 确认 GPU 忙碌率拉满（开启 HIP Graph、算子融合与通信重叠）后</div>
+
+      <div class="funnel-tier f2" role="listitem">
+        <div class="funnel-head">
+          <span class="funnel-badge b2">L2 · 算子数据层</span>
+          <span class="funnel-scale">数百 cycle 级</span>
+        </div>
+        <p class="funnel-desc">Roofline 判左右 → 左侧降搬运量与补并行度，右侧做 LDS 复用与双缓冲</p>
+      </div>
+      <div class="funnel-gate">↓ 确认数据供给路径合理后</div>
+
+      <div class="funnel-tier f3" role="listitem">
+        <div class="funnel-head">
+          <span class="funnel-badge b3">L3 · 微架构指令层</span>
+          <span class="funnel-scale">单 cycle 级</span>
+        </div>
+        <p class="funnel-desc">守住 scr=0 / 32 KiB 悬崖 / 64 CU 波量化 / 平衡 TLP 与 ILP / 核对 v_mmac</p>
+      </div>
+    </div>
+    <figcaption>四层流水线气泡消除漏斗（L0 → L3）：按时间尺度从宏观到微观逐层下钻，严禁跳过上层大气泡直奔底层调汇编。</figcaption>
   </figure>
 
   <figure v-else class="microarch-figure">
@@ -802,6 +843,72 @@ figcaption {
 :global(.dark) .lds-wall { color: #fcd34d; border-color: #fbbf24; }
 :global(.dark) .chip-l2 { background: rgba(245, 158, 11, 0.16); border-color: #fbbf24; }
 
+/* L0 -> L3 Optimization Funnel */
+.funnel-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .32rem;
+  padding: .85rem .75rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: .75rem;
+  background: var(--vp-c-bg-soft);
+}
+.funnel-tier {
+  box-sizing: border-box;
+  padding: .62rem .88rem;
+  border-radius: .55rem;
+  border: 1px solid var(--vp-c-divider);
+  border-left-width: 4px;
+  background: var(--vp-c-bg);
+  transition: transform .15s ease;
+}
+.funnel-tier.f0 { width: 100%; border-left-color: #6366f1; }
+.funnel-tier.f1 { width: 93%;  border-left-color: #0ea5e9; }
+.funnel-tier.f2 { width: 86%;  border-left-color: #f59e0b; }
+.funnel-tier.f3 { width: 79%;  border-left-color: #10b981; }
+.funnel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  margin-bottom: .28rem;
+}
+.funnel-badge {
+  font-size: .86rem;
+  font-weight: 700;
+}
+.funnel-badge.b0 { color: #4f46e5; }
+.funnel-badge.b1 { color: #0284c7; }
+.funnel-badge.b2 { color: #d97706; }
+.funnel-badge.b3 { color: #059669; }
+:global(.dark) .funnel-badge.b0 { color: #a5b4fc; }
+:global(.dark) .funnel-badge.b1 { color: #7dd3fc; }
+:global(.dark) .funnel-badge.b2 { color: #fcd34d; }
+:global(.dark) .funnel-badge.b3 { color: #6ee7b7; }
+.funnel-scale {
+  font-size: .74rem;
+  font-weight: 600;
+  padding: .12rem .5rem;
+  border-radius: 999px;
+  background: var(--vp-c-default-soft);
+  color: var(--vp-c-text-2);
+}
+.funnel-desc {
+  margin: 0;
+  font-size: .82rem;
+  line-height: 1.5;
+  color: var(--vp-c-text-1);
+}
+.funnel-gate {
+  font-size: .76rem;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  text-align: center;
+  padding: .08rem .5rem;
+}
+
 @media (max-width: 767px) {
   .chip-cu-row, .cu-mem-split {
     grid-template-columns: minmax(0, 1fr);
@@ -815,7 +922,8 @@ figcaption {
   .mapping, .div-row, .swizzle-wrap, .pipe-track {
     grid-template-columns: minmax(0, 1fr);
   }
-  .pyr-tier.t1, .pyr-tier.t2, .pyr-tier.t3, .pyr-tier.t4 {
+  .pyr-tier.t1, .pyr-tier.t2, .pyr-tier.t3, .pyr-tier.t4,
+  .funnel-tier.f0, .funnel-tier.f1, .funnel-tier.f2, .funnel-tier.f3 {
     width: 100%;
   }
   .mmac-row {

@@ -134,10 +134,11 @@ architectures:
     product_name: "BW1101 (BW1100 Series)"
     isa_target: "gfx938:sramecc+:xnack-"
     verified_env:
-      dtk: ["26.04.1"]
-      compiler: "DCC 25.10.0-0 (clang 17.0.0)"
+      dtk: ["26.04.1", "26.10"]
+      compiler: "DCC 25.10.0-0 (DTK 26.04.1) / DCC 26.04.0-0 (DTK 26.10)"
       driver: "6.4.0-V1.7.4"
-      frameworks: "PyTorch 2.11.0 (hip 6.3.26113) / Triton 3.6.0 / SGLang 0.5.18 / flash_attn 2.8.3 / lightop 0.6.0 / aiter"
+      frameworks_26041: "PyTorch 2.11.0 (hip 6.3.26113) / Triton 3.6.0 / SGLang 0.5.18 / flash_attn 2.8.3 / lightop 0.6.0 / aiter"
+      frameworks_2610: "PyTorch 2.11.0 (hip 7.2.26365) / Triton 3.6.0 / vLLM 0.28.1 / flash_attn 2.8.4 / lightop 0.6.0 / aiter"
       external_ref: "hcu-isa-bench (2026-12-07, commit 91428ee)"
 
     compute_units:
@@ -199,6 +200,20 @@ architectures:
           tp2: 111.28
           tp4: 115.67
           tp8: 116.11                        # 2.45x vs BW100 PCIe (47.49 GB/s)
+      rccl_alltoall_bf16_hsw_node:
+        decode_latency_floor_us_8k_to_128k:
+          ep2: 62.1
+          ep4: 72.6
+          ep8: 80.9
+        prefill_64mib_bus_bw_gb_s:
+          ep2: 19.27
+          ep4: 54.34
+          ep8: 84.81                         # 4.40x fan-out scaling vs EP=2 on HSW full-mesh
+      dtk2610_software_stack_deltas:
+        paged_decode_b16_s8192_bw_gb_s: 1280.9 # 1.92x speedup vs DTK 26.04.1 (668.0 GB/s), +39.8% vs BW100
+        triton_decode_16x4096_sk8_us: 56.1     # +27.5% vs DTK 26.04.1 (71.5 us)
+        triton_decode_16x12288_sk1_bw_gb_s: 1027.1 # +22.5% vs DTK 26.04.1 (838.5 GB/s)
+        fa2_prefill_s4096_tflops: 150.05       # note: slightly lower than flash_attn 2.8.3 (183.77 TF)
 
     mmac_verified_deltas_vs_gfx936:
       lit_lts_support: true

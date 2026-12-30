@@ -1,6 +1,6 @@
 HIPCC ?= hipcc
 CXXFLAGS ?= -O3 -std=c++17
-# Optional: specify target arch, e.g., make ARCH=--offload-arch=gfx906
+# Optional: specify target arch, e.g., make ARCH=--offload-arch=gfx936 or gfx938
 ARCH ?=
 
 TARGETS = 01_device_info_and_isa \
@@ -8,7 +8,9 @@ TARGETS = 01_device_info_and_isa \
           03_lds_bank_conflict \
           04_branch_divergence \
           05_occupancy_and_ilp \
-          06_shuffle_vs_lds
+          06_shuffle_vs_lds \
+          07_memory_latency_ladder \
+          08_mmac_builtin_bench
 
 .PHONY: all clean isa run
 

@@ -13,17 +13,18 @@
   <a href="https://mantuoluozk.github.io/dcu-microarch-guide/05-modeling/auto-analysis.html">Agent 约束卡</a>
 </p>
 
-> **第一部分「微架构原理」已完成双算子主线改版**（1.1–1.6），同步提供**面向 AI Agent 的机器可读硬件约束卡**（`dcu-arch-profile.yaml`）与诊断决策树。
+> **第一部分「微架构原理」已完成双算子主线改版**（1.1–1.6），已完成 **BW100（`gfx936`）与 BW1101（`gfx938`）双代同软件栈全量实测**，同步提供**面向 AI Agent 的机器可读硬件约束卡**（`dcu-arch-profile.yaml`）与诊断决策树。
 
 ## 项目简介
 
-《海光 DCU 微架构指南》面向大模型推理工程师、底层算子开发者及 AI Coding Agent 辅助优化工作流。全站以 **Fused Add + RMSNorm（访存密集）** 与 **Tiled FP16 GEMM（计算/访存双模态）** 两个大模型推理核心算子贯穿始终，结合 BW100（`gfx936`）实机压测、设备端 AMDGCN `.s` 汇编与 `hipprof` 硬件 PMC 计数器，建立从现象定位到单变量验证的完整闭环。
+《海光 DCU 微架构指南》面向大模型推理工程师、底层算子开发者及 AI Coding Agent 辅助优化工作流。全站以 **Fused Add + RMSNorm（访存密集）** 与 **Tiled FP16 GEMM（计算/访存双模态）** 两个大模型推理核心算子贯穿始终，结合 BW100（`gfx936`）与 BW1101（`gfx938`，96 GiB HBM / HSW 全互联）实机压测、设备端 AMDGCN `.s` 汇编与 `hipprof` 硬件 PMC 计数器，建立从现象定位到单变量验证的完整闭环。
 
 ## 教程内容
 
 | 模块 | 主要内容 | 状态 |
 | --- | --- | :---: |
 | [优化方法论总纲](https://mantuoluozk.github.io/dcu-microarch-guide/00-plan/methodology.html) | 四层流水线气泡消除漏斗（L0→L3）+ 四门禁反直觉验证法、硬件档案跨代迁移、Agent 人机协同与软硬反哺机制。 | **已发布** |
+| [跨代基线 · BW100 & BW1101](https://mantuoluozk.github.io/dcu-microarch-guide/baselines/bw1100-gfx938.html) | `gfx936` vs `gfx938` 同版 `DTK 26.04.1` 逐项对照：HBM 带宽（`1367 → 1798 GB/s`）、原生 FP8 MMAC（`642.8 TFLOPS`）、HSW 全互联 RCCL（`116.1 GB/s`，`2.45×`）与 Triton 跨代分块反转。 | **已实测** |
 | [第一部分 · 微架构原理](https://mantuoluozk.github.io/dcu-microarch-guide/01-overview/software-stack.html) | 双算子主线拆解启动映射、4 组 SIMD、SGPR/VGPR、LDS/Bank Conflict/双缓冲、时间片与三级流水线、32 wave/CU 驻留与 Roofline、MMAC 与 Tiled GEMM 解剖。 | **已完成** |
 | [第二部分 · Profiling 工具链](https://mantuoluozk.github.io/dcu-microarch-guide/profiling/01-toolchain-overview.html) | `torch.profiler`、`hipprof` PMC 采集、自研 CSV 解析与 Diff 工具、`.s` 汇编检查清单（DCUSIM 待补充）。 | 持续更新 |
 | [第三部分 · BW100 实战实验](https://mantuoluozk.github.io/dcu-microarch-guide/labs/) | E01–E10 全量覆盖合并访存、LDS 冲突、分支发散、Occupancy/ILP、Wave Shuffle、延迟阶梯、MMAC 峰值、融合 RMSNorm、GEMM 消融与真实推理 Shape 调优。 | **已实测** |

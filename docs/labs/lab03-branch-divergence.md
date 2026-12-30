@@ -1,19 +1,30 @@
 # E03 · SIMT 分支发散与编译器 Predicated If-Conversion
 
-**研究问题**　同一个 wave 的 lane 走不同分支时，ISA 和吞吐如何变化？
+**研究问题**　同一个 wave 的 lane 走不同分支时，极短分支体（谓词化）与重型分支体（真实 `EXEC` 串行化）在 ISA 及耗时上有何本质区别？
 
-历史 BW100 记录对比了同向分支、lane 发散和谓词化。观察结果取决于分支体、掩码和编译器实际生成的指令。
+本实验已在 **BW100（`gfx936`）与 BW1101（`gfx938`，`DTK 26.04.1`）** 上完成双代实测，分两组对照：Part A（1 条 FMA 短分支）实证编译器的 **Predicated If-Conversion**；Part B（32 条 FMA `noinline` 重型分支）实证真实 `EXEC` 掩码串行化——当 64 个 lane 各自进入独立分支时，耗时暴涨 **`65.76×`**。
 
-[适用环境](../baselines/bw100-gfx936.md) · [复现命令](#复现命令)
+[适用环境](../baselines/bw100-gfx936.md) · [BW1101 跨代基线](../baselines/bw1100-gfx938.md) · [复现命令](#复现命令)
 
-## BW100 结果
+## BW100 & BW1101 实测结果
 
-| 分支模式 | 平均耗时 (ms) | 相对 Baseline 倍率 |
+### Part A：极短分支体（1 条 FMA，触发 Predicated If-Conversion）
+
+| 分支模式 | BW100 耗时 / 倍率 | BW1101 耗时 / 倍率 |
 |---|---:|---:|
-| `0. No branch (Baseline)` | `1.6253` | `1.00x` |
-| `1. Wave-uniform branch` | `4.0450` | `2.49x` |
-| `2. 2-way Lane-divergent` | `4.0451` | `2.49x` |
-| `3. 4-way Lane-divergent` | **`11.2303`** | **`6.91x`**（相对 2-way 慢 `2.78x`） |
+| `0. No branch (Baseline)` | `1.6253 ms` (`1.00×`) | `1.5649 ms` (`1.00×`) |
+| `1. Wave-uniform (non-const warpSize)` | `4.0450 ms` (`2.49×`) | `3.8951 ms` (`2.49×`) |
+| `2. 2-way Lane-divergent` | `4.0451 ms` (`2.49×`) | `3.8951 ms` (`2.49×`) |
+| `3. 4-way Lane-divergent` | **`11.2303 ms` (`6.91×`)** | **`10.8899 ms` (`6.96×`)** |
+
+### Part B：重型分支体（32 条 FMA `__noinline__`，真实 `EXEC` 串行化，BW1101 实测）
+
+| 分支模式（`512` 外层迭代 × `32` FMA） | BW1101 耗时 (ms) | 相对真 Wave-uniform 倍率 |
+|---|---:|---:|
+| `1. True Wave-uniform (blockIdx.x & 1)` | `6.3006` | **`1.00×`** |
+| `2. 2-way Lane-divergent (lane & 1)` | `6.3012` | `1.00×`（两路调用同函数被编译器合并） |
+| `3. 4-way Lane-divergent (lane & 3)` | `7.0971` | `1.13×` |
+| **`4. 64-way Lane-divergent (lane == 0..63)`** | **`414.3517`** | **`65.76×`（近乎完美 64 路串行化）** |
 
 ## 复现命令
 

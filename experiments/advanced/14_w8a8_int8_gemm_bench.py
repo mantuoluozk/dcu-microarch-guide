@@ -37,7 +37,8 @@ def unwrap_out(ret):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out-json", default="/data2/zk-microarch-exp/exp42_w8a8_results.json")
+    parser.add_argument("--out-json", default="./exp42_w8a8_results.json")
+    parser.add_argument("--skip-block-asm", action="store_true", help="Skip blockwise INT8 ASM if .co is unavailable on target arch")
     args = parser.parse_args()
 
     torch.manual_seed(42)
@@ -97,25 +98,26 @@ def main():
             except Exception as e:
                 w8_res["smooth_last_err"] = str(e)[:120]
 
-        # 2. lightop.gemm_w8a8_asm (128x128 blockwise INT8)
-        try:
-            sa_blk = torch.full((M, K // 128), 0.01, device="cuda", dtype=torch.float32)
-            sb_blk = torch.full((N // 128, K // 128), 0.01, device="cuda", dtype=torch.float32)
-            ref_blk = torch.matmul(a_i8.float(), b_i8.float().t()) * 0.0001
-            out = unwrap_out(lightop.gemm_w8a8_asm(a_i8, b_i8, sa_blk, sb_blk, [128, 128], torch.bfloat16))
-            torch.cuda.synchronize()
-            err = (out.float() - ref_blk).abs().max().item()
-            if err < 0.2:
-                ms = bench_median_ms(lambda: lightop.gemm_w8a8_asm(a_i8, b_i8, sa_blk, sb_blk, [128, 128], torch.bfloat16))
-                w8_res["lightop_w8a8_asm_blk128"] = {
-                    "ms": round(ms, 4),
-                    "tops": round(flops / (ms * 1e-3) / 1e12, 2),
-                    "eff_gb_s": round(i8_bytes / (ms * 1e-3) / 1e9, 1),
-                    "speedup_vs_bf16": round(ms_bf / ms, 2),
-                    "err": round(err, 4),
-                }
-        except Exception as e:
-            w8_res["asm_err"] = str(e)[:120]
+        # 2. lightop.gemm_w8a8_asm (128x128 blockwise INT8; skip if requested or .co absent)
+        if not args.skip_block_asm:
+            try:
+                sa_blk = torch.full((M, K // 128), 0.01, device="cuda", dtype=torch.float32)
+                sb_blk = torch.full((N // 128, K // 128), 0.01, device="cuda", dtype=torch.float32)
+                ref_blk = torch.matmul(a_i8.float(), b_i8.float().t()) * 0.0001
+                out = unwrap_out(lightop.gemm_w8a8_asm(a_i8, b_i8, sa_blk, sb_blk, [128, 128], torch.bfloat16))
+                torch.cuda.synchronize()
+                err = (out.float() - ref_blk).abs().max().item()
+                if err < 0.2:
+                    ms = bench_median_ms(lambda: lightop.gemm_w8a8_asm(a_i8, b_i8, sa_blk, sb_blk, [128, 128], torch.bfloat16))
+                    w8_res["lightop_w8a8_asm_blk128"] = {
+                        "ms": round(ms, 4),
+                        "tops": round(flops / (ms * 1e-3) / 1e12, 2),
+                        "eff_gb_s": round(i8_bytes / (ms * 1e-3) / 1e9, 1),
+                        "speedup_vs_bf16": round(ms_bf / ms, 2),
+                        "err": round(err, 4),
+                    }
+            except Exception as e:
+                w8_res["asm_err"] = str(e)[:120]
 
         bf_tf = round(flops / (ms_bf * 1e-3) / 1e12, 2)
         bf_gb = round(bf_bytes / (ms_bf * 1e-3) / 1e9, 1)

@@ -38,9 +38,9 @@
 1. **HIP Graph 几乎消灭了全部 CPU 派发气泡（最高提速 `1.95×`）**：
    在 `Batch=16` 关闭 HIP Graph 时，`torch.profiler` 显示单步 Decode 的 **GPU 实际计算时间仅 `20.13 ms`**，但包含 Host Python 与 Kernel 启动的墙钟跨度高达 **`58.81 ms`**（GPU 忙碌占比仅 **`34.2%`**，单步发射了 **`928` 个 Kernel**！）。开启 HIP Graph 后，单步 TPOT 从 `38.80 ms` 直接压到 **`19.89 ms`**，几乎贴平 `20.13 ms` 的纯 GPU 下限。
 2. **Decode `Batch = 1 ~ 16` 是纯粹的权重 HBM 带宽受限**：
-   开启 HIP Graph 后，Batch 从 1 扩大 16 倍到 16，单步 TPOT 始终稳定在 **`19.3 ~ 22.1 ms`**，Decode 总吞吐近乎线性放大 **17.8 倍**（`45.3 → 804.4 tok/s`）。按 `Qwen3-8B` 权重 `15.32 GB` 折算，全模型端到端有效权重读取带宽达 **`15.32 GB / 0.01933 s ≈ 792 GB/s`**（包含所有 Attention、Norm 与 RoPE）。
+   开启 HIP Graph 后，Batch 从 1 扩大 16 倍到 16，单步 TPOT 始终稳定在 **`19.3 ~ 22.1 ms`**，Decode 总吞吐近乎线性放大 **17.8 倍**（`45.3 → 804.4 tok/s`）。按 `Qwen3-8B` 权重 `15.32 GB` 折算，全模型端到端有效权重读取带宽达 **`15.32 GB / 0.01933 s ≈ 792 GB/s`**（包含所有 Attention、Norm 与 RoPE）。其中 `Batch=1`（`22.06 ms`）略慢于 `Batch=8`（`19.33 ms`），通常源于极小 Batch 下 GEMV/窄矩阵 Tensile 内核选型与动态频率爬升差异。
 3. **Prefill 不受启动开销困扰**：
-   `Batch=16, input=512`（共 8192 token）的 Prefill 阶段，GPU 忙碌占比高达 **`98.7%`**（`Sum GPU 738.79 ms / Wall 748.80 ms`），因此开启/关闭 Decode HIP Graph 对 Prefill 耗时无影响。
+   `Batch=16, input=512`（共 8192 token）的 Prefill 阶段，GPU 忙碌占比高达 **`98.7%`**（`Sum GPU 738.79 ms / Wall 748.80 ms`），因此开启/关闭 Decode HIP Graph 对 Prefill 耗时无影响。（`Batch=16` Prefill 吞吐 `10,967 tok/s` 略低于 `Batch=8` 的 `12,782 tok/s`，主要受大 `M` 下不同 Tensile 分块切换、L2 压力与持续功耗动态降频影响。）
 
 ---
 
@@ -75,7 +75,7 @@
 
 ## 4. Dense vs MoE 实测对比：`Qwen3.6-35B-A3B`（TP=2，混合线性注意力）
 
-为对比 Dense 与 MoE 在真实多卡推理下的热点迁移，我们在 `10.17.28.67`（BW100 `HCU[0,1]` 空闲，`TP=2`，`DTK 26.04.1`，`SGLang 0.5.18`）上采集了 **`Qwen3.6-35B-A3B`**（BF16，`30` 层线性注意力 `GatedDeltaRule` + `10` 层全注意力，`Batch=16, input=512, output=16`，Graph OFF）的 Chrome Trace。
+为对比 Dense 与 MoE 在真实多卡推理下的热点迁移，我们在单机 8 卡 BW100 PCIe 节点（`HCU[0,1]` 空闲，`TP=2`，`DTK 26.04.1`，`SGLang 0.5.18`）上采集了 **`Qwen3.6-35B-A3B`**（BF16，`30` 层线性注意力 `GatedDeltaRule` + `10` 层全注意力，`Batch=16, input=512, output=16`，Graph OFF）的 Chrome Trace。
 
 > **实机兼容性记录**：在当前 `SGLang 0.5.18` 镜像中，对该混合线性注意力模型同时使用默认 `fa3` 后端与 `--page-size 64` 会在 `HybridLinearKVPool._build_kv_buffer_descs` 触发形状断言错误（`KV buffer shape (14927, 1, 64, 256) does not lead with 955328 rows`）。切换 `--attention-backend triton` 后正常跑通并产出完整 Trace（Prefill `0.6061 s` / `13,515.7 tok/s`，Graph OFF Decode 中位数 `0.1238 s` / `129.2 tok/s`）。
 
@@ -106,7 +106,7 @@
 
 ![BW100 PCIe 8 卡 RCCL AllReduce 延迟与总线带宽曲线](/data/bw100-20261225/figures/rccl-allreduce-pcie.png)
 
-在 `10.17.28.67`（8 张 BW100 空闲，`hy-smi --showtopo` 确认全部 8 卡经 **PCIE** 互联，NUMA Node 0，任意两卡 `Weight = 40, Hops = 2`）上，使用 [15_rccl_allreduce_bench.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/15_rccl_allreduce_bench.py) 实测 BF16 `AllReduce` 延迟与总线带宽（`bus_bw = 2 * (N-1)/N * bytes / t`，全部通过 `max_err = 0.0` 校验，5 轮 × 30 次取跨卡最大中位数）：
+在单机 8 卡 BW100 PCIe 节点（8 卡空闲，`hy-smi --showtopo` 确认全部 8 卡经 **PCIE** 互联，NUMA Node 0，任意两卡 `Weight = 40, Hops = 2`）上，使用 [15_rccl_allreduce_bench.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/15_rccl_allreduce_bench.py) 实测 BF16 `AllReduce` 延迟与总线带宽（`bus_bw = 2 * (N-1)/N * bytes / t`，全部通过 `max_err = 0.0` 校验，5 轮 × 30 次取跨卡最大中位数）：
 
 | 消息大小（对应 `hidden_size=4096` BF16） | **`TP=2`** 延迟 / 总线带宽 | **`TP=4`** 延迟 / 总线带宽 | **`TP=8`** 延迟 / 总线带宽 | 主导瓶颈区间 |
 |---|---:|---:|---:|---|
@@ -151,3 +151,5 @@ HIP_VISIBLE_DEVICES=0,1 torchrun --nproc_per_node=2 experiments/advanced/15_rccl
 HIP_VISIBLE_DEVICES=0,1,2,3 torchrun --nproc_per_node=4 experiments/advanced/15_rccl_allreduce_bench.py --out-json exp15_rccl_tp4.json
 HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 torchrun --nproc_per_node=8 experiments/advanced/15_rccl_allreduce_bench.py --out-json exp15_rccl_tp8.json
 ```
+
+> **vLLM 对应抓包提示**：若使用 vLLM 而非 SGLang，在 BW100（`gfx936`）上同样需显式指定 `--block-size 64`（对应 SGLang 的 `--page-size 64`），并通过环境变量 `VLLM_TORCH_PROFILER_DIR=./prof` 导出 Chrome Trace，随后直接复用 `experiments/parse_sglang_trace.py` 聚合热点与 GPU 忙碌率。

@@ -5,7 +5,7 @@
 - **BW100（`gfx936`，DTK 26.04.1）14 项微架构专项探针归档**：确认实测驻留封顶 `32 wave/CU`（标称 40）、物理 VGPR 堆 `192 KiB/SIMD`、`scr=0` 与 `__launch_bounds__` 溢出陷阱、SGPR 硬上限 `100` 溢出至 VGPR、`32 KiB` LDS 双缓冲台阶（`1.75×`）、`ds_read_b128` 带宽 `18.39 TB/s`、VALU FP/INT `99.1%` 串行、64 CU 波量化（`1.89×`）及多精度 MMAC 峰值阶梯，归档于 [BW100 基线档案](baselines/bw100-gfx936.md)。
 - **第一部分（1.1–1.6）双算子贯穿改版**：以 `Residual Add → Fused Add + RMSNorm` 与 `Tiled FP16 GEMM` 串联全部微架构概念，在 1.4 补齐微观/宏观两层“时间片”与三级流水线气泡视角，新增 `128×128×32` Tiled GEMM 解剖与 Prefill/Decode Roofline 对比，统一 32 wave/CU 与跨代硬件口径。
 - **发布《海光 DCU 大模型推理性能优化方法论总纲》**：上线 [方法论总纲](00-plan/methodology.md)，以“四层流水线气泡消除漏斗（L0→L3）+ 四条工程支柱”统领全站，沉淀 4 个实测反直觉反例与跨代/Agent 协同范式。
-- **发布面向 AI Agent 的微架构约束卡**：上线 [自动优化闭环与诊断决策树](05-modeling/auto-analysis.md) 及机器可读 [`dcu-arch-profile.yaml`](/data/dcu-arch-profile.yaml)，沉淀 G1–G8 硬红线与四步验证门禁。
+- **发布面向 AI Agent 的微架构约束卡**：上线 [自动优化闭环与诊断决策树](05-modeling/auto-analysis.md) 及机器可读 [`dcu-arch-profile.yaml`](/data/dcu-arch-profile.yaml)，沉淀 G1–G9 硬红线与四步验证门禁。
 - **第四部分全流程实机压测与 E10 落地（BW100 空闲卡实测）**：
   - [E10](labs/lab10-triton-gemm-tuning.md)：完成 `Qwen3-8B` 真实 Prefill/Decode Shape 的 Triton 3.6.0 与 `rocBLAS` 消融（Prefill 提速 43.8% 至 `130 TFLOPS`，Decode 窄块提速 `2.09×`，实证两段式 Split-K 规约开销陷阱），附独立 PMC 与 `diagnose_kernel.py` 诊断；
   - [4.1](llm-opt/01-framework-profiling.md)：完成 SGLang 0.5.18 运行 `Qwen3-8B`（BF16）的 HIP Graph ON vs OFF 压测（Decode TPOT 提速 `1.45× ~ 1.95×`）、`Qwen3.6-35B-A3B` MoE（TP=2）混合线性注意力热点拆解（Decode GPU Busy 仅 `12.2%`、路由对齐占 `22.9%`），以及 BW100 PCIe 节点 `TP=2/4/8` RCCL AllReduce 基准与 `aiter` 单阶段 IPC 对比；
@@ -24,7 +24,7 @@
 
 ## 后续研究
 
-- **多卡通信与 MoE 端到端框架实测**：补充多卡 TP AllReduce / EP All-to-All 通信-计算重叠实测，以及 MoE 模型（如 Qwen3.5/3.6-35B-A3B）在 SGLang 下的多卡热点拆解。
+- **多卡通信-计算重叠与 EP All-to-All 实测**：在已完成 `TP=2/4/8` RCCL AllReduce 与 `Qwen3.6-35B-A3B (TP=2)` 热点拆解的基础上，进一步补充 EP All-to-All 基准、微批次双流通信-计算重叠（Overlap）及 `aiter.fused_allreduce_rmsnorm` 融合收益实测。
 - **历史微基准补齐标准复测**：将 E03（分支发散）、E05（Wave Shuffle）与 E08（融合 RMSNorm）纳入统一复测归档包。
 - **下一代 DCU（BW1100 `gfx938` 及后续）跨代基线**：复跑 E01、E02、E04、E06、E07、E09 与 14 项探针，自动补全 `dcu-arch-profile.yaml` 的跨代对照字段。
 - **DCUSIM 仿真与工具链完善**：获取研发侧 DCUSIM 后补全 [2.3 仿真分析](profiling/03-isa-and-sim.md)。

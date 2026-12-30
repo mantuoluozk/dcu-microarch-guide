@@ -29,7 +29,7 @@ BW100 单卡实测结果（`B = 1, Hq = 32, Hkv = 8, D = 128, BF16, causal = Tru
 
 ## 2. Decode 实测：PagedAttention 离散 KV 带宽与 `page_size = 64` 红线
 
-Decode 阶段每步只查询 1 个新 token，却要完整扫描全部历史 KV Cache。举例核算 `B = 16, S_kv = 8192, Hkv = 8, D = 128, BF16`：单层单步需读取 `16 × 2 × 8 × 128 × 8192 × 2 B = 512 MiB` KV 数据，按 BW100 `1.29 ~ 1.37 TB/s` 理论读取上限，耗时下限约 `0.38 ~ 0.40 ms`，属于纯粹的 **HBM 带宽受限（Memory-bound）** 算子。
+Decode 阶段每步只查询 1 个新 token，却要完整扫描全部历史 KV Cache。以 `Qwen3-8B`（GQA `32:8`）为例，相比传统 MHA（`32:32`），GQA 将每层 KV 头数压缩至 `1/4`，直接把 Decode KV HBM 读取量降低 **4 倍**；即便如此，在 `B = 16, S_kv = 8192, Hkv = 8, D = 128, BF16` 下，单层单步仍需读取 `16 × 2 × 8 × 128 × 8192 × 2 B = 512 MiB` KV 数据（按 BW100 `1.29 ~ 1.37 TB/s` 理论上限，耗时下限约 `0.38 ~ 0.40 ms`），属于纯粹的 **HBM 带宽受限（Memory-bound）** 算子；其中页面内通常采用 `BSHD / NHD`（最后一维 `head_dim = 128` 连续）布局，以确保 Wave64 沿 `D` 维发起 128-bit 合并加载。
 
 在 BW100 上使用 `flash_attn.flash_attn_with_kvcache` 构造**随机打乱的离散页表（`block_table`，`page_size = 64`）**模拟真实服务碎片化后的 PagedAttention 读取，实测有效 KV 带宽：
 
@@ -45,7 +45,7 @@ Decode 阶段每步只查询 1 个新 token，却要完整扫描全部历史 KV 
 | **16** | `4096` | `256.0` | `0.3030` | `886.0` | `64.8%` |
 | **16** | `8192` | **`512.0`** | **`0.5858`** | **`916.5`** | **`67.0%`** |
 
-### 实机验证出的两条 BW100（`gfx936`）Attention 底层真相
+### 实机验证出的三条 BW100（`gfx936`）Attention 底层洞察
 
 1. **硬红线：BW100 PagedAttention 强制要求 `page_size` 为 `64` 的整数倍**
    - 实测在 `flash_attn_with_kvcache` 传入 `page_size = 16` 时，底层模板 `paged_attention_kernel_bshd<..., 128, 128, 64, 256, 4>` 直接触发 `KERNEL VMFault` 越界访问；在 SGLang 0.5.18 中使用默认 `--page-size 1` 则直接抛出 `Paged KV cache block size must be divisible by 64 at gfx936 platform`。

@@ -67,7 +67,7 @@ features:
   <div class="kpi-card">
     <div class="kpi-value">257.1 TFLOPS</div>
     <div class="kpi-label">4096³ FP16 GEMM</div>
-    <div class="kpi-sub">E09 rocBLAS · Triton 基准 97.3</div>
+    <div class="kpi-sub">E09 rocBLAS · E10 Triton 调优 130.8 · W8A8 464.9 TOPS</div>
   </div>
 </div>
 
@@ -77,9 +77,9 @@ features:
 |---|---|---|
 | **硬件规模** | `64 CU` · `Wave64` · 实测上限 `32` wave/CU（标称 `40`） | HIP 属性 + 2026-12-25 探针 · [基线档案](baselines/bw100-gfx936.md) |
 | **一级/二级缓存** | L1 数据缓存记录 `16 KiB` 和 `32 KiB` · L2 `8 MiB` · LDS 上限 `64 KiB/Block` | KFD 拓扑 + [E06 延迟阶梯](labs/lab08-memory-latency-ladder.md) |
-| **有效拷贝带宽** | `1367.01 GB/s`（`float4`），跨步 `stride=32` 跌至 `33.62 GB/s` | 256 MiB 逻辑读写 · [E01 合并访存](labs/lab01-memory-coalescing.md) |
+| **有效拷贝带宽** | `1367.01 GB/s`（`float4`），跨步 `stride=32` 跌至 `33.62 GB/s` | 256 MiB 读 + 256 MiB 写（共 512 MiB） · [E01 合并访存](labs/lab01-memory-coalescing.md) |
 | **MMAC 指令吞吐** | `333.49 TFLOPS`（FP16→FP32，`16×16×16`），VALU FP32 `20.21 TFLOPS` | 寄存器常驻 8 路独立链 · [E07 MMAC](labs/lab09-mmac-builtin-and-valu.md) |
-| **端到端 GEMM** | `rocBLAS 257.08 TFLOPS` vs `Triton 基准 97.33 TFLOPS`（`4096³` FP16） | 无 profiler 独立计时 · [E09 GEMM](labs/lab07-triton-gemm-vs-rocblas.md) |
+| **端到端 GEMM** | `rocBLAS 257.08 TFLOPS` · `E09 Triton 基准 97.33` · `E10 Triton 调优 130.79` · `W8A8 464.92 TOPS` | 无 profiler 独立计时 · [E09](labs/lab07-triton-gemm-vs-rocblas.md) · [E10](labs/lab10-triton-gemm-tuning.md) · [4.2](llm-opt/02-gemm-and-moe.md) |
 
 :::
 
@@ -88,5 +88,5 @@ features:
 - **先看全局架构与方法论：** 直接阅读 [海光 DCU 大模型推理性能优化方法论总纲](00-plan/methodology.md)（四层流水线气泡消除漏斗 + 四条工程支柱）。
 - **第一次接触 DCU 微架构：** 先跑 [1.1 的线程分组对照](01-overview/software-stack.md#add-blocks)，带着自己的结果读完 [1.2](02-compute/cu-and-simt.md) 到 [1.4](04-scheduling/occupancy-and-roofline.md#add-limits)，再试试 [1.5 矩阵乘加](02-compute/mmac.md) 和 [1.6 白板复述](01-overview/whiteboard-review.md)。
 - **已有算子开发经验、想直接查数据或排障：** 先看 [BW100 基线档案](baselines/bw100-gfx936.md) 与 [Profiling 工具链](profiling/01-toolchain-overview.md)，再按问题到 [实验索引](labs/index.md) 对照 PMC 与 ISA 证据。
-- **需要直接指导 AI Agent 编写/调优 DCU 算子：** 直接取用 [面向 Agent 的微架构约束卡与诊断决策树](05-modeling/auto-analysis.md)（含可机读的 `dcu-arch-profile.yaml` 与 8 条硬红线）。
+- **需要直接指导 AI Agent 编写/调优 DCU 算子：** 直接取用 [面向 Agent 的微架构约束卡与诊断决策树](05-modeling/auto-analysis.md)（含可机读的 `dcu-arch-profile.yaml` 与 9 条硬红线 G1–G9）。
 - **关注专题目标与跨代规划：** 参见 [专题实施方案](00-plan/research-plan.md) 与 [研究路线图](roadmap.md)。

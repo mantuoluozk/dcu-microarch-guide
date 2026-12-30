@@ -33,7 +33,7 @@ make 06_shuffle_vs_lds && ./06_shuffle_vs_lds
 ## 现象拆解与工程结论
 
 1. **所测收益约为 7 μs。** 大输入上的差值包含全局访存、同步和指令路径的综合变化。可用更小的输入和同访存量的对照进一步分离 Barrier 的贡献。
-2. **何时 Shuffle 会拉开巨大差距？** 当 `cols` 较小（例如 Hidden Size = 128/256）或算子内部需要多轮高频规约（如 FlashAttention 的 Online Softmax）时，省去 LDS 读写与多轮 `s_barrier` 会带来极其可观的提速。
+2. **何时 Shuffle 会拉开巨大差距？** 当 `cols` 较小（例如 Hidden Size = 128/256）或算子内部需要多轮高频规约（如 FlashAttention 的 Online Softmax）时，省去 LDS 读写与多轮 `s_barrier` 会带来极其可观的提速——在 [BW100 2026-12-25 纯规约探针](../baselines/bw100-gfx936.md)（剥离大行 HBM 读取主导效应）中，`Wave64 __shfl_down + LDS` 较纯 LDS 树规约提速 **`1.81×`**（对应 [1.3 行规约对比](../03-memory/memory-hierarchy.md#区分三种等待)）。
 
 ::: details 查看源码与实现细节
 

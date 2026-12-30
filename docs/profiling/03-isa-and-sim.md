@@ -23,7 +23,7 @@ with open("my_kernel_isa.s", "w") as f:
 
 ---
 
-## 2. `.s` 汇编 6 项静态检查点与一键命令（对齐红线 G1–G7）
+## 2. `.s` 汇编 6 项静态检查点与一键命令（覆盖静态红线 G1–G7）
 
 导出 `.s` 文件后，先用下面一组命令完成快速静态体检，再决定是否进入耗时测量：
 
@@ -53,6 +53,28 @@ grep -cE 'ds_bpermute|v_perm|_dpp' my_kernel.s
 4. **矩阵指令生成（G6）**：Compute-bound GEMM 必须看到 `v_mmac_*`；在 BW100（`gfx936`）上不可出现 `gfx938+` 专属的 `_lit_lts` 或 FP8 指令。
 5. **宽访存与 L2 保护**：访存密集型算子应优先生成 `global_load_dwordx4`（128-bit）与 `ds_read_b128`（BW100 实测 `18.39 TB/s`）；流式冷权重非临时加载会带有 `glc slc` 标记。
 6. **跨 Lane 规约**：行规约（RMSNorm / Softmax）应看到 `ds_bpermute` / `_dpp` 指令配合极少量 `s_barrier`（如 E08 仅 2 次），而非多轮纯 LDS 树屏障。
+
+### 真实 `.s` 元数据与双缓冲流水片段速读
+
+打开导出的 `.s` 文件末尾的 `amdhsa.kernels` 元数据段与内循环指令，可按如下注释逐行核对：
+
+```asm
+; --- 1. 文件末尾的静态资源元数据（判断是否触发 G1 / G4 / G5 悬崖） ---
+.vgpr_count:                 128      ; <= 256（BW100 物理堆 192 KiB/SIMD）
+.vgpr_spill_count:           0        ; 必须为 0（G1 红线）
+.sgpr_count:                 64       ; 硬上限 100，超限会溢出到 VGPR
+.group_segment_fixed_size:   32768    ; 恰好卡住 32 KiB（2 blk/CU，未越 G4 悬崖）
+.private_segment_fixed_size: 0        ; Scratch 私有内存字节数，正常应为 0
+
+; --- 2. 典型的计算-访存重叠内循环片段 ---
+global_load_dwordx4  v[16:19], v[0:1], off     ; 预取下一轮 K 的 128-bit 全局数据
+ds_read_b128         v[20:23], v2              ; 从 LDS 宽加载当前轮 A/B 片段
+s_waitcnt            lgkmcnt(0)                ; 仅等当前 LDS 读取到达 VGPR
+v_mmac_f32_16x16x16_f16 v[32:35], v[20:21], v[22:23], v[32:35] ; 矩阵乘加（此时全局加载仍在途飞行）
+s_waitcnt            vmcnt(1)                  ; 允许最新 1 批显存请求继续飞行，实现双缓冲重叠
+```
+
+（注：G8“禁止凭单 PMC 判提速”与 G9“`page_size % 64 == 0`”属于动态计时与运行时部署红线，需配合 2.2 的独立计时与 `diagnose_kernel.py` 校验。）
 
 ---
 

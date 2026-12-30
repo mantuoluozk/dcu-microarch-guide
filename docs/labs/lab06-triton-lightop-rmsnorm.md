@@ -17,7 +17,7 @@
 ## 复现命令
 
 ```bash
-cd /exp/dcu_microarch_exp/advanced
+cd experiments/advanced
 python3 07_triton_fused_rmsnorm.py
 python3 10_lightop_vs_triton_pytorch.py
 ```
@@ -31,6 +31,7 @@ python3 10_lightop_vs_triton_pytorch.py
 
 - **PyTorch 拆解实现：** `mul` → `mean` → `add` → `rsqrt` → `mul` → `mul`，每一步都要把中间结果写回 HBM，再由下一个 Kernel 重新读入。
 - **Triton / `lightop` 融合实现：** 只从 HBM 读 1 次输入 `X` 进 VGPR，在片上寄存器与 Wavefront 内完成平方和规约，再一次性写回输出 `Y`（总 HBM 理论流量仅 `2 × 8192 × 4096 × 2B = 134.2 MB`）。
+- **与生产推理算子 A（`Fused Add + RMSNorm`）的衔接**：本实验测量纯 RMSNorm 的融合收益；在实际 Transformer 推理（如 [4.1 `Qwen3-8B`](../llm-opt/01-framework-profiling.md) 中的 `fused_add_rms_kernel_fp32_tiled`）中，还会把前序残差加法 `h = x + residual` 一并融入同一 Kernel，进一步省去整张残差张量的 HBM 读写与一次 `~3 µs` 启动开销。
 
 ## Triton 编译元数据与 AMDGCN ISA 剖析
 

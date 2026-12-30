@@ -102,3 +102,24 @@ $ ./01_device_info_and_isa
 ```
 
 > **口径注记**：运行时属性报告的 `Max Waves/CU = 40` 为硬件标称上限；在 BW100（`gfx936`，DTK 26.04.1）上，HIP Occupancy API 与硬件 `hw_id` 实测驻留上限均封顶在 **`32 wave/CU`（`2048 线程/CU`）**，建模与调优统一按 32 wave/CU 核算（详见 [1.4 驻留口径](../04-scheduling/occupancy-and-roofline.md) 与 [BW100 基线档案](../baselines/bw100-gfx936.md)）。
+
+---
+
+## 4. 框架级热点抓取：`torch.profiler` 最小用法
+
+在优化具体算子前，先用 `torch.profiler` 确认耗时大户、底层实际派发的 Kernel 名称以及 GPU 忙碌率（`ProfilerActivity.CUDA` 在海光 ROCm/DTK PyTorch 中自动映射至 DCU 设备流）：
+
+```python
+import torch
+
+activities = [torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
+with torch.profiler.profile(activities=activities) as prof:
+    y = torch.matmul(x, w)
+    torch.cuda.synchronize()
+
+print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=10))
+# 导出 Chrome / Perfetto 时间线，配合 experiments/parse_sglang_trace.py 自动聚合
+prof.export_chrome_trace("trace.json")
+```
+
+真实大模型推理框架（SGLang / vLLM）的端到端 Trace 采集与 Prefill/Decode 热点拆解实战，请见 [4.1 推理热点分析与系统级瓶颈](../llm-opt/01-framework-profiling.md)。

@@ -6,117 +6,20 @@
 
 最新复测的精简配置、下载和整套命令见 [BW100 基线档案](../baselines/bw100-gfx936.md)。各个实验入口见 [实验索引](index.md)。
 
-## 1. 软件栈链路探测（`09_hygon_ops_and_stack.py`）
+## 1. 软件栈链路与算子库探测（`09_hygon_ops_and_stack.py`）
 
-参考 `hello-rocm` 中“解密 AI 加速器”的方法，我们先用脚本追踪 PyTorch 进程实际加载了哪些底层 `.so` 动态库（类似 `ldd`），并检查容器内已安装的 DSL / 专项算子库，再用 `torch.profiler` 观察一次 `matmul` 到底派发了哪个底层 Kernel。
+在开跑 E01–E10 前，先运行 [09_hygon_ops_and_stack.py](https://github.com/mantuoluozk/dcu-microarch-guide/blob/main/experiments/advanced/09_hygon_ops_and_stack.py) 核对容器加载的 DTK / HSA 动态库、已安装算子库（`triton` / `lightop` / `vllm` / `sglang` / `aiter`）及 `torch.profiler` 的底层派发链路（探测脚本源码与各层工具链全景详解见 [2.1 Profiling 工具链与软件栈探测](../profiling/01-toolchain-overview.md)）：
 
-### 完整源码
-
-```python title="experiments/advanced/09_hygon_ops_and_stack.py"
-import importlib
-import os
-import torch
-
-
-def trace_loaded_libs():
-    print("=== 1. Software Stack Probe (PyTorch -> HIP/DTK -> HSA) ===")
-    print(f"  torch.__version__ : {torch.__version__}")
-    print(f"  torch.version.hip : {getattr(torch.version, 'hip', None)}")
-    if torch.cuda.is_available():
-        props = torch.cuda.get_device_properties(0)
-        print(f"  Device 0          : {props.name}")
-        print(f"  gcnArchName       : {getattr(props, 'gcnArchName', 'N/A')}")
-        print(f"  CU count          : {props.multi_processor_count}")
-
-    maps_path = "/proc/self/maps"
-    if os.path.exists(maps_path):
-        keywords = ("libamdhip64", "libhsa-runtime64", "librocblas", "libhipblas", "librccl", "libMIOpen")
-        found = set()
-        with open(maps_path, "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                for kw in keywords:
-                    if kw in line and ".so" in line:
-                        path = line.strip().split()[-1]
-                        found.add((kw, path))
-        print("\n  Loaded Runtime Shared Libraries:")
-        for kw, path in sorted(found):
-            print(f"    {kw:<18s} -> {path}")
-
-
-def probe_op_libraries():
-    print("\n=== 2. HYGON / ROCm Operator Libraries Probe ===")
-    candidates = ["triton", "lightop", "aiter", "deep_gemm", "deepgemm", "vllm", "sglang"]
-    for name in candidates:
-        try:
-            mod = importlib.import_module(name)
-            ver = getattr(mod, "__version__", "unknown")
-            loc = getattr(mod, "__file__", "namespace")
-            attrs = [a for a in dir(mod) if not a.startswith("_")][:12]
-            print(f"  [INSTALLED] {name:<10s} | ver={ver} | path={loc}")
-            print(f"              sample exports: {attrs}")
-        except ImportError:
-            print(f"  [MISSING]   {name}")
-
-
-def profile_pytorch_kernels():
-    print("\n=== 3. torch.profiler Kernel Dispatch Trace ===")
-    if not torch.cuda.is_available():
-        return
-    x = torch.randn(2048, 4096, device="cuda", dtype=torch.float16)
-    w = torch.randn(4096, 4096, device="cuda", dtype=torch.float16)
-    _ = torch.matmul(x, w)
-    torch.cuda.synchronize()
-
-    activities = [torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
-    with torch.profiler.profile(activities=activities) as prof:
-        y = torch.matmul(x, w)
-        _ = (y * y).mean(dim=-1)
-        torch.cuda.synchronize()
-    print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=10))
-
-
-if __name__ == "__main__":
-    trace_loaded_libs()
-    probe_op_libraries()
-    profile_pytorch_kernels()
+```bash
+cd experiments
+python3 advanced/09_hygon_ops_and_stack.py
 ```
 
-### 原始终端输出（`09_hygon_ops_and_stack.py`）
+### BW100 实验环境输出要点（V1 基线环境）
 
-```text
-$ python3 advanced/09_hygon_ops_and_stack.py
-=== 1. Software Stack Probe (PyTorch -> HIP/DTK -> HSA) ===
-  torch.__version__ : 2.5.1
-  torch.version.hip : 6.3.26093
-  Device 0          : BW100
-  gcnArchName       : gfx936:sramecc+:xnack-
-  CU count          : 64
-
-  Loaded Runtime Shared Libraries:
-    libMIOpen          -> /opt/dtk-26.04/lib/libMIOpen-recommend.so
-    libMIOpen          -> /opt/dtk-26.04/lib/libMIOpen.so.1.0
-    libhipblas         -> /opt/dtk-26.04/lib/libhipblas.so.2.3
-    libhipblas         -> /opt/dtk-26.04/lib/libhipblaslt.so.0.10
-    libhsa-runtime64   -> /opt/hyhal/lib/libhsa-runtime64.so.1.11.0
-    librccl            -> /opt/dtk-26.04/lib/librccl.so.1.0
-    librocblas         -> /opt/dtk-26.04/lib/librocblas.so.4.3
-
-=== 2. HYGON / ROCm Operator Libraries Probe ===
-  [INSTALLED] triton     | ver=3.1.0 | path=/usr/local/lib/python3.11/site-packages/triton/__init__.py
-  [INSTALLED] lightop    | ver=0.6.0 | path=/usr/local/lib/python3.11/site-packages/lightop/__init__.py
-  [MISSING]   aiter
-  [MISSING]   deep_gemm
-  [INSTALLED] vllm       | ver=0.11.0 | path=/usr/local/lib/python3.11/site-packages/vllm/__init__.py
-  [MISSING]   sglang
-```
-
-### BW100 实验环境输出解读
-
-- **软件栈版本：** `torch 2.5.1`（`torch.version.hip = 6.3.26093`）、`triton 3.1.0`（`triton/backends/hcu/`）、`lightop 0.6.0`、`vllm 0.11.0`。
-- **底层共享库：**
-  - `DTK-26.04`：`/opt/dtk-26.04/lib/librocblas.so.4.3`、`libhipblas.so.2.3`、`libhipblaslt.so.0.10`、`libMIOpen.so.1.0`、`librccl.so.1.0`
-  - `HSA Runtime`：`/opt/hyhal/lib/libhsa-runtime64.so.1.11.0`
-- **Kernel 派发真相：** `torch.matmul(2048x4096, 4096x4096)` 底层实际调用的是 Tensile 针对 BW100 调优的汇编 Kernel：`Cijk_Ailk_Bljk_HBH_MT256x256x16_SE_AMAS3_BW_DTL0_BL1...`（`261.12 us`）。
+- **软件栈版本：** `torch 2.5.1`（`torch.version.hip = 6.3.26093`）、`triton 3.1.0`（`triton/backends/hcu/`）、`lightop 0.6.0`、`vllm 0.11.0`（V2 推理环境升级为 `DTK 26.04.1 / PyTorch 2.11.0 / Triton 3.6.0 / SGLang 0.5.18`，详见 [BW100 基线档案](../baselines/bw100-gfx936.md)）。
+- **底层共享库：** `DTK-26.04`（`librocblas.so.4.3`、`libhipblaslt.so.0.10`、`libMIOpen.so.1.0`、`librccl.so.1.0`）与 HSA Runtime（`/opt/hyhal/lib/libhsa-runtime64.so.1.11.0`）。
+- **Kernel 派发真相：** `torch.matmul(2048x4096, 4096x4096)` 底层实际调用 Tensile 针对 BW100 调优的汇编 Kernel：`Cijk_Ailk_Bljk_HBH_MT256x256x16_SE_AMAS3_BW_DTL0_BL1...`（`261.12 us`）。
 
 ---
 
@@ -255,7 +158,7 @@ Sample FMA check: c[0]=6.50 (expected 6.50), avg time=0.0229 ms
 ### 导出 AMDGCN ISA 汇编
 
 ```bash
-cd /exp/dcu_microarch_exp
+cd experiments
 make isa    # 使用 hipcc -O3 -save-temps 导出 .s 汇编到 isa_dump/
 ```
 

@@ -8,7 +8,7 @@ import TrialCompare from "../.vitepress/theme/TrialCompare.vue"
 import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 </script>
 
-# 1.4 · 调度、Occupancy 与 Roofline
+# 1.4 · 调度、流水线与 Roofline
 
 在 BW100 [E09 GEMM 实测](../labs/lab07-triton-gemm-vs-rocblas.md)中，有一组非常反直觉的数据：
 - `rocBLAS` 单个 Block 占用了满额 **`65,536 B`（64 KiB）LDS** 和 **`212` 个 VGPR**——这意味着每个 CU 同时只能驻留 **1 个 Block**，但它的算力高达 **`257.08 TFLOPS`**；
@@ -105,7 +105,7 @@ $$\text{Blocks/CU} = \min\big(\text{LDS 上限},\; \text{VGPR 上限},\; \text{S
 | **第 2 级：计算-访存软件流水线** | 数百周期 | `HBM → LDS → VGPR → MMAC` 多级接力（1.3 双缓冲 + `s_waitcnt vmcnt(1)` 预取） | 计算单元空等下一块数据到达（E09 Triton 的 `SQ_WAIT_INST_LDS` 是 `rocBLAS` 的 50 倍以上） |
 | **第 3 级：系统派发与通信流水线** | 微秒 ~ 毫秒 | Host CPU 派发流 vs DCU 执行流；多卡 TP/EP 通信流 vs 计算流 | Kernel 之间大片空转（[4.1 `Qwen3-8B`](../llm-opt/01-framework-profiling.md) 关闭 HIP Graph 时单步 Decode GPU 忙碌率仅 **`34.2%`**，开 Graph 提速 **`1.95×`**） |
 
-### 2.3 填补 L1 / L2 气泡的两条路径（TLP vs ILP）与 GEMM 权衡
+### 2.3 填补第 1 / 2 级流水线气泡的两条路径（TLP vs ILP）与 GEMM 权衡
 
 聚焦到 CU 内部，当某条加载或矩阵指令的结果尚未写回 VGPR、当前依赖链出现气泡时，硬件和编译器有两条互补的**延迟隐藏（Latency Hiding）**手段：
 

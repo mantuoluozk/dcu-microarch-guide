@@ -1,6 +1,6 @@
-# 4.4 案例 1：LSTM Persistent MMAC Kernel 硬件协同拆解
+# 4.4 Persistent Kernel 范式拆解：LSTM MMAC 硬件协同
 
-本案例拆解一个基于海光 DCU 的 `H128` LSTM Persistent MMAC Kernel（`adaptive_lstm_mmac_packed_kernel`），展示如何在单个常驻 Kernel 中联合组织 **MMAC、VGPR、LDS 双缓冲、VALU/SFU 与调度器**。
+本节作为 **Persistent Kernel（片上常驻核函数）设计范式的架构参考案例**，拆解一个基于海光 DCU 的 `H128` LSTM Persistent MMAC Kernel（`adaptive_lstm_mmac_packed_kernel`），展示如何在单个常驻 Kernel 中联合组织 **MMAC、VGPR、LDS 双缓冲、VALU/SFU 与调度器**——其“用单次启动换片上常驻、同时警惕驻留与并行度”的权衡同样直接适用于大模型推理中的 Persistent GEMM 与 MoE Grouped GEMM。
 
 > **口径说明**：本节基于项目设计笔记整理线程配置、数据结构与计算流；具体的 Batch 与 Wave 映射细节仍需以实际源码核对为准。
 
@@ -95,7 +95,7 @@ __shared__ float recur_h[...];
 
 ## 6. Persistent Kernel 的工作机制与设计取舍
 
-![LSTM Persistent MMAC Kernel 与硬件协同图解（图文笔记图 2）](../assets/images/dcu_note_fig2.png)
+![LSTM Persistent MMAC Kernel 与硬件协同图解（图文笔记图 2）](../assets/images/dcu_note_fig2.webp)
 
 如果采用传统逐时间步启动模式，每个时间步 $t$ 都要经历“Kernel 启动（~3 µs 固定开销）→ 从 HBM 读 $h_{t-1}, c_{t-1}$ → 计算 → 写回 HBM”，在长序列小 Batch 场景下，启动延迟与显存往返会占据绝大部分耗时。
 

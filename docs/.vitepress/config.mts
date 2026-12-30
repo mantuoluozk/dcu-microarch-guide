@@ -63,7 +63,6 @@ export default defineConfig({
         items: [
           { text: '首页导览', link: '/' },
           { text: '性能优化方法论总纲', link: '/00-plan/methodology' },
-          { text: '专题实施方案', link: '/00-plan/research-plan' },
           { text: 'BW100 实测基线', link: '/baselines/bw100-gfx936' }
         ]
       },
@@ -134,7 +133,8 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: '面向 Agent 的微架构约束卡', link: '/05-modeling/auto-analysis' },
-          { text: '后续实验路线图与更新日志', link: '/roadmap' }
+          { text: '后续实验路线图与更新日志', link: '/roadmap' },
+          { text: '专题实施方案（项目规划）', link: '/00-plan/research-plan' }
         ]
       }
     ],

@@ -2,7 +2,7 @@
 
 ## 1. `hipprof` 常用采集模式
 
-在海光 DTK-26.04 中，`/opt/dtk/bin/hipprof` 支持 Trace、硬件性能计数器（PMC）以及代码对象寄存器分析：
+在海光 DTK-26.04 / 26.04.1 中，`/opt/dtk/bin/hipprof` 支持 Trace、硬件性能计数器（PMC）以及代码对象寄存器分析（其中 `--pmc-type 3` 对应预设的常用微架构计数器组，覆盖 SQ 指令/等待、LDS 冲突、TCC L2 命中与 TCP L1 停顿）：
 
 ```bash
 # 1. 导出硬件 PMC 计数器 CSV（最常用）
@@ -17,6 +17,12 @@ hipprof --hip-trace --stats -o prof_out/trace ./my_app
 # 4. 分析 ELF/Code Object 的寄存器压力
 hipprof --codeobj-analyze my_kernel.hsaco
 ```
+
+::: warning 严禁将带 `hipprof --pmc` 的耗时作为性能结果（Gate 3 铁律）
+
+硬件 PMC 采集通常需要多轮重放（Replay）与额外插桩，会显著拉长并扭曲 Kernel 运行时间。**必须将“无 profiler 独立计时”与“独立进程 PMC 采集”拆成两次运行**，分别用于判断快慢与定位根因。
+
+:::
 
 ### 核心硬件 PMC 指标速查表
 
@@ -61,14 +67,33 @@ python3 experiments/parse_hipprof_pmc.py e09-base-pmc.csv --kernel gemm_kernel -
 python3 experiments/diff_hipprof_pmc.py e09-base-pmc.csv e09-bk16-pmc.csv --kernel gemm_kernel
 ```
 
+示例输出（自动捕获 G8 反直觉告警）：
+
+```text
+Metric                      Baseline       Candidate         Delta
+duration_us                  1412.00         1497.30        +6.04%
+arch_vgpr                     144.00          112.00       -22.22%
+scr                             0.00            0.00        +0.00%
+SQ_WAIT_INST_LDS        212540000.00    151180000.00       -28.87%
+[WARN G8] SQ_WAIT_INST_LDS dropped by 28.9%, yet duration increased (+6.0%). Verify unprofiled timing!
+```
+
 ### Roofline + `.s` + PMC 联合自动诊断（`diagnose_kernel.py`）
-结合 [dcu-arch-profile.yaml](/data/dcu-arch-profile.yaml) 的实测红线（G1–G8），输出 Roofline 区间、静态 ISA 体检结果与下一步推荐改动（支持 `--json` 供 Agent 直接解析）：
+结合 [dcu-arch-profile.yaml](/data/dcu-arch-profile.yaml) 的实测红线（G1–G9），输出 Roofline 区间、静态 ISA 体检结果与下一步推荐改动（支持 `--json` 供 Agent 直接解析）：
 
 ```bash
 python3 experiments/diagnose_kernel.py --arch gfx936 \
   --flops 137438953472 --bytes 100663296 --time-ms 1.4120 \
   --block-size 256 --grid-blocks 1024 \
   --isa e09-base.s --pmc e09-base-pmc.csv --kernel gemm_kernel --expect-mmac
+```
+
+示例输出摘要：
+
+```text
+[Roofline] AI = 1365.3 FLOPs/B (ridge 244.0) -> Compute-bound | Achieved = 97.34 TFLOPS (29.2% of MMAC peak)
+[Static ISA] vgpr=144 (spill=0, OK) | lds=8704 B (<= 32 KiB, OK) | v_mmac=detected
+[PMC Findings] SQ_WAIT_INST_LDS high (212.5M) -> Check LDS bank conflicts & double-buffer overlap
 ```
 
 ### SGLang / vLLM `torch.profiler` 热点自动聚合（`parse_sglang_trace.py`）

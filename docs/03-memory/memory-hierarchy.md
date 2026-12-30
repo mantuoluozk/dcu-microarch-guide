@@ -158,11 +158,13 @@ $$\text{bank\_id} = \left\lfloor \frac{\text{byte\_addr}}{4} \right\rfloor \bmod
 - 若 32 个 lane 访问的是 **32 个不同的 Bank**，或所有 lane 访问**完全相同的地址**（触发硬件 **Broadcast 广播**），请求在 1 拍内完成，零冲突；
 - 若有 `k` 个 lane 访问了**同一个 Bank 里的不同地址**，硬件无法在同一周期并发读写同一存储体，必须串行拆成 `k` 拍完成（即 `k` 路 Bank Conflict）。
 
-**GEMM 中为何极易撞出 32 路冲突？** 假设在 LDS 里按行主序存放了 `float tile[32][32]`（第 0 行占下标 `0..31`，第 1 行占 `32..63`，以此类推）：
+**GEMM 中为何极易撞出 32 路冲突？** 为便于直观演示 4 字节 Bank 映射，先以 32 位元素为例：假设在 LDS 里按行主序存放了 `float tile[32][32]`（第 0 行占下标 `0..31`，第 1 行占 `32..63`，以此类推）：
 - 写入或按行读取第 0 行（下标 `0, 1, 2, ..., 31`）：对 32 取余依次为 `0..31`，零冲突；
 - 在矩阵乘法中按列读取第 0 列（下标 `0, 32, 64, ...`）：对 32 取余**全部等于 `0`**，32 个请求全部串行堵在 Bank 0。
 
-在 BW100 [E02 只读实测](../labs/lab02-lds-bank-conflict.md)中，32 路冲突耗时 `3.2678 ms`，比 1 路无冲突（`0.8224 ms`）慢 **`3.97×`**（高迭代压测下最高达 **`9.84×`**），对应 PMC 计数器 `SQ_LDS_BANK_CONFLICT / SQ_INSTS_LDS` 从 `0.00` 飙升至 `61.02`。
+> **FP16 Tiled GEMM 映射提示**：FP16 每个元素仅 2 字节，1 个 4 字节 Bank 存放 **2 个相邻 FP16**（行宽 64 个 FP16 才跨满 32 个 Bank）；若配合 `ds_read_b128`（单线程 16 字节 = 4 Bank），行尾加 Padding 还必须按 8 个 FP16（16 B）对齐才能保住 128-bit 对齐，进一步放大 LDS 占用——这也是工程上在 FP16 双缓冲 GEMM 中更推荐 **XOR Swizzle** 的核心原因。
+
+在 BW100 [E02 只读实测](../labs/lab02-lds-bank-conflict.md)中，32 路冲突耗时 `3.2678 ms`，比 1 路无冲突（`0.8224 ms`）慢 **`3.97×`**，对应 PMC 计数器 `SQ_LDS_BANK_CONFLICT / SQ_INSTS_LDS` 从 `0.00` 飙升至 `61.02`（旧版读写混合循环下最高曾测得 `19.62×` 劣化）。
 
 <MicroarchDiagram kind="swizzle" />
 
@@ -248,4 +250,4 @@ hipcc -O3 -std=c++17 --offload-arch=gfx936 07_memory_latency_ladder.hip -o 07_me
 
 现在我们知道了单次显存加载需要等待几十到几百周期，也看到了 GEMM 开启双缓冲或增大寄存器分块会压缩单 CU 可驻留的 Block 数。下一节定量拆解 **Occupancy、寄存器堆容量、延迟隐藏与 Roofline 模型**，回答“什么时候该追高 Occupancy，什么时候宁可压低 Occupancy 换更大分块”。
 
-[继续 1.4 · 调度、Occupancy 与 Roofline](../04-scheduling/occupancy-and-roofline.md)
+[继续 1.4 · 调度、流水线与 Roofline](../04-scheduling/occupancy-and-roofline.md)

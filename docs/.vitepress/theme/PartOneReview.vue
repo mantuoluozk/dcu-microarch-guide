@@ -16,19 +16,19 @@ const questions = [
     why: '最后一个合法下标是 999。999 − 960 = 39，因此 Lane 0 到 Lane 39 共 40 个通道的 EXEC 为 1，Lane 40..63 被屏蔽。'
   },
   {
-    chapter: '1.3', path: '/03-memory/memory-hierarchy.html#区分三种等待',
+    chapter: '1.3', path: '/03-memory/memory-hierarchy.html#_4-1-lds-bank-conflict-与-padding-xor-swizzle',
     prompt: '在 Tiled GEMM 双缓冲中，单 Block LDS 原本为 32 KiB，为消除 32-bank 冲突应该优先选哪种方案？',
     options: ['行尾加 Padding（总 LDS 增至 33 KiB）', '使用零额外空间的 XOR Swizzle', '只在写完后让 Wave A 等 lgkmcnt(0)'], answer: 1,
     why: 'BW100 单 CU 共 64 KiB LDS，一旦超过 32 KiB 会触发 2→1 Block/CU 的 1.75× 悬崖；XOR Swizzle 可在零额外 LDS 下把冲突清零。'
   },
   {
-    chapter: '1.4', path: '/04-scheduling/occupancy-and-roofline.html#_3-动手实战-·-只改-lds-预留量',
+    chapter: '1.4', path: '/04-scheduling/occupancy-and-roofline.html#_1-一个-cu-最多能驻留多少-block-四项资源联合封顶',
     prompt: 'BW100 上某 GEMM 自然占用 105 VGPR 且 scr=0。为提高 Occupancy 强加 __launch_bounds__ 压低寄存器，最可能发生什么？',
     options: ['必然提速，因为驻留 wave 增多', '可能触发 VGPR 溢出到 Scratch（scr > 0），性能暴跌十几倍', '完全没有副作用，只会减少指令数'], answer: 1,
     why: 'BW100 实测强压寄存器诱发溢出后性能反跌 18×~36×。在保证 scr=0 前提下，GEMM 往往更依赖波内 ILP 与数据复用。'
   },
   {
-    chapter: '1.5', path: '/02-compute/mmac.html#_5-怎样读延迟和吞吐',
+    chapter: '1.5', path: '/02-compute/mmac.html#mmac-in-llm',
     prompt: '在 BW100（MMAC 拐点约 244 FLOPs/B）上，同一个 FP16 线性层（4096×4096）在 Decode batch=16（计算强度约 16 FLOPs/B）时属于哪类瓶颈？',
     options: ['Compute-bound，主要查 MMAC 峰值', 'Memory-bound，退化为受限于权重 HBM 带宽与波量化', '只受限于 SFU 特殊函数吞吐'], answer: 1,
     why: 'Decode 小 M 导致权重复用骤降，计算强度跌至 ~16 FLOPs/B（远在 244 左侧），优化应转向权重带宽、Split-K 防 64 CU 波量化或低比特量化。'

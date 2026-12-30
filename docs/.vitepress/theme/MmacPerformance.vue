@@ -27,11 +27,24 @@ const groups = [
   { label: '整数指令', rows: rows.filter(row => row.unit === 'TOPS') }
 ]
 
-const selected = ref(7)
+const selected = ref(6)
 const selection = computed(() => rows[selected.value])
-const cu = ref<number | string>(72)
-const frequency = ref<number | string>(1.2)
-const rate = ref<number | string>(rows[7].rate)
+const preset = ref<'bw100' | 'bw1100'>('bw100')
+const cu = ref<number | string>(64)
+const frequency = ref<number | string>(1.3)
+const rate = ref<number | string>(0.489)
+function applyPreset(target: 'bw100' | 'bw1100') {
+  preset.value = target
+  if (target === 'bw100') {
+    cu.value = 64
+    frequency.value = 1.3
+    if (selection.value.type === 'FP16' && selection.value.k === 16) rate.value = 0.489
+  } else {
+    cu.value = 72
+    frequency.value = 1.2
+    rate.value = selection.value.rate
+  }
+}
 const operationCount = computed(() => 2 * 16 * 16 * selection.value.k)
 const projected = computed(() => {
   const values = [cu.value, frequency.value, rate.value]
@@ -78,6 +91,10 @@ const projected = computed(() => {
   </div>
 
   <div v-else class="mmac-demo">
+    <div class="controls" style="margin-bottom: 0.5rem;">
+      <button type="button" :aria-pressed="preset === 'bw100'" @click="applyPreset('bw100')">BW100 (gfx936 · 64 CU / 1.3 GHz)</button>
+      <button type="button" :aria-pressed="preset === 'bw1100'" @click="applyPreset('bw1100')">BW1100 (gfx938 · 72 CU / 1.2 GHz)</button>
+    </div>
     <div class="controls calculator">
       <label>指令类型
         <select v-model.number="selected" @change="rate = selection.rate">

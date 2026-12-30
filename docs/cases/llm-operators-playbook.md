@@ -5,8 +5,9 @@
 ## 相关实测案例
 
 - [E08 · 融合 RMSNorm（PyTorch vs `lightop` vs Triton）](../labs/lab06-triton-lightop-rmsnorm.md)
-- [E09 · Triton GEMM 计时、ISA 与 PMC 消融](../labs/lab07-triton-gemm-vs-rocblas.md)
-- [4.4 · LSTM Persistent MMAC Kernel 拆解](lstm-persistent-kernel.md)
+- [E09 · Triton GEMM 计时、ISA 与 PMC 消融](../labs/lab07-triton-gemm-vs-rocblas.md) · [E10 · 真实推理 Shape 调优](../labs/lab10-triton-gemm-tuning.md)
+- [4.1 · SGLang Dense/MoE 热点与 RCCL 实测](../llm-opt/01-framework-profiling.md) · [4.2 · W8A8 与 MoE Grouped GEMM](../llm-opt/02-gemm-and-moe.md) · [4.3 · FA2 与 PagedAttention](../llm-opt/03-attention-kvcache.md)
+- [4.4 · Persistent Kernel 范式拆解（LSTM MMAC）](lstm-persistent-kernel.md)
 - [面向 AI Agent 的微架构约束卡与诊断决策树](../05-modeling/auto-analysis.md)
 
 ---
@@ -60,12 +61,12 @@
 
 ## 三、向海光 DCU 研发侧持续确认与反馈的清单
 
-结合 BW100（`gfx936`）实测与 BW1100（`gfx938`）及下一代 DCU 演进需求，建议持续同步以下议题：
+结合 BW100（`gfx936`）实测与 BW1100（`gfx938`）及下一代 DCU 演进需求，首批实测反馈靶点（详见 [方法论总纲 · 支柱 4](../00-plan/methodology.md#支柱-4-实测驱动的软硬件协同反哺机制)）按软硬件模块归类如下：
 
 | 反馈方向 | 已观测问题 / 待确认细节 |
 |---|---|
 | **驻留与资源上限** | BW100 运行时标称 `40 wave/CU` 但软件栈实测封顶 `32 wave/CU`；下一代 DCU 的实际驻留上限、VGPR 物理堆（是否仍为 `192 KiB/SIMD`）与 SGPR 分配粒度 |
-| **MMAC 指令与编译器** | 跨代 builtin 命名统一性（如 `gfx938` `new_fp8_fp8` clang 未识别但内联汇编可用）、LIT vs non-LIT 写回布局官方文档、新精度（FP8 / FP4 / INT4）指令速率与延迟 |
-| **LDS 与 L2 缓存** | 下一代单 CU LDS 容量与双缓冲台阶变化、L2 容量及多通道分区映射规则、非临时加载（`glc slc`）策略 |
-| **编译器与 Triton 后端** | Triton lowering 生成 `v_mmac` 时的 LDS 等待偏高（E09 `SQ_WAIT_INST_LDS` 显著高于 rocBLAS）与自动双缓冲调度改进 |
+| **MMAC 指令与算子库覆盖** | 跨代 builtin 命名统一性（如 `gfx938` `new_fp8_fp8` clang 未识别但内联汇编可用）、LIT vs non-LIT 写回布局官方文档，以及补齐 `lightop.gemm_w8a8_smooth` 在 `16×12288×4096` 等 Decode 形状的覆盖 |
+| **高频短内核与 MoE 对齐融合** | `Qwen3-8B` Decode 单步触发 `288` 次 `rotary_embedding_kernel`（`1.35 ms`），以及 `Qwen3.6-35B-A3B` MoE 中 `_hcu_moe_align_stage2/3` 占 Decode 纯 GPU 时间 `22.9%`，推动默认融合路径落地 |
+| **编译器与 Triton 后端** | Triton 3.6.0 已实现零溢出与 `v_mmac` 生成，但 E10 实测 `SQ_LDS_BANK_CONFLICT` 仍高达 `1.40 conflicts/LDS inst`，大矩阵算力（`130 TFLOPS`）仅达 `rocBLAS`（`260 TFLOPS`）的一半 |
 | **Profiling 与仿真工具** | `hipprof` 各 PMC 计数器的精确单位与跨 CU 聚合口径文档、Stall 细分指标及 DCUSIM 内部仿真流程 |

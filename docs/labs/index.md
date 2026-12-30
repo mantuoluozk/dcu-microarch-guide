@@ -16,3 +16,5 @@
 | [E10 · 推理 Shape GEMM 调优](lab10-triton-gemm-tuning.md) | E09 参数迁移到真实 Prefill / Decode shape 与 Split-K 如何变化？ | BW100 已实测，含 ISA 与 PMC |
 
 复测方法、观测口径和原始文件归档见 [BW100 基线档案](../baselines/bw100-gfx936.md)。
+
+> **路径兼容说明**：为了保持早期书签与外部引用链接不失效，部分实验页面保留了历史文件名（如 `E06 → lab08`、`E07 → lab09`、`E08 → lab06`、`E09 → lab07`），全站统一以表格中的 **实验 ID（E01–E10）** 为准。

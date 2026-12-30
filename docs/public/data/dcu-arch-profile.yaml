@@ -15,8 +15,10 @@ architectures:
     verified_env:
       dtk: ["26.04", "26.04.1"]
       compiler: "DCC 25.10.0-0 (clang 17.0.0)"
-      driver: "6.3.31-V1.5.7"
-      frameworks: "PyTorch 2.5.1 / Triton 3.1.0 / lightop 0.6.0 / vLLM 0.11.0"
+      driver_v1_20261118: "6.3.31-V1.5.7"
+      frameworks_v1_20261118: "PyTorch 2.5.1 / Triton 3.1.0 / lightop 0.6.0 / vLLM 0.11.0"
+      driver_v2_20261225: "6.4.2-V2.1.0"
+      frameworks_v2_20261225: "PyTorch 2.11.0 / Triton 3.6.0 / SGLang 0.5.18 / flash_attn 2.8.4 / lightop 0.6.0"
 
     compute_units:
       cu_count: 64

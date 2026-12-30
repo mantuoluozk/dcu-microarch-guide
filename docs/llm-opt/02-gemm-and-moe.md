@@ -63,7 +63,7 @@ BW100（`gfx936`）原生支持 **INT8 `16×16×32` MMAC**（持续发射峰值 
 ### 实测暴露的两条 MoE 底层铁律
 
 1. **逐专家循环完全卡死在启动与小 Grid 开销上**：只要 64 个专家全部激活，无论 `tokens = 8`（64 行）还是 `tokens = 2048`（16384 行），逐专家循环的耗时都死死钉在 **`1.86 ~ 1.90 ms`**（约 `30 µs/专家 × 64`）。使用单次启动的 `m_grouped_bf16_gemm_nt_masked`（底层加载 `DEEPGEMM_BF16_F16_PERCHANNEL_ASM_TN_MT256x256x64_WGM8_GROUPGEMM_MASKED`）后，全区间稳定提速 **`2.97× ~ 3.75×`**，且因为固定形状掩码特性，**天然兼容 Decode HIP Graph 捕获**。
-2. **Contiguous Grouped GEMM 必须配合 `moe_align_block_size` 对齐填充（Gate 1 实测教训）**：同期测试 `lightop.m_grouped_w16a16_gemm_nt_contig_asm`（底层为 `MT256X256X64` 汇编内核）发现：未按专家块粒度对齐填充时（`tokens = 1..512`），尽管单次跑得很快（`0.12 ms`），但数值对拍失败（`max_err = 0.26 ~ 0.37`）；仅当每专家行数严格对齐到 `256`（`tokens = 2048`，每专家 256 行）时方通过零误差校验（`err = 0.0`，`0.7543 ms`，加速 `2.52×`）。这印证了推理框架在调用 Contiguous Grouped GEMM 前必须先执行 **Token 分组重排 + 块对齐填充**（如 `lightop.moe_align_block_size`）。
+2. **Contiguous Grouped GEMM 必须配合 `moe_align_block_size` 对齐填充（Gate 1 实测教训）**：同期测试 `lightop.m_grouped_w16a16_gemm_nt_contig_asm`（底层为 `MT256X256X64` 汇编内核）发现：未按专家块粒度对齐填充时（`tokens = 1..512`），尽管单次跑得很快（`0.12 ms`），但数值对拍失败（`max_err = 0.26 ~ 0.37`）；仅当每专家行数严格对齐到 `256`（`tokens = 2048`，每专家 256 行）时方通过零误差校验（`err = 0.0`，`0.7543 ms`，加速 `2.52×`）。这印证了推理框架在调用 Contiguous Grouped GEMM 前必须先执行 **Token 分组重排 + 块对齐填充**（如 `lightop.moe_align_block_size`）；同时正如 [4.1 `Qwen3.6-35B-A3B` 真实抓包](01-framework-profiling.md)所示，`_hcu_moe_align_stage2/3` 在 Decode 中已吃掉 **`22.9%`** 的纯 GPU 时间，因此路由对齐内核的融合优化与 Grouped GEMM 本身同等重要。
 
 ---
 

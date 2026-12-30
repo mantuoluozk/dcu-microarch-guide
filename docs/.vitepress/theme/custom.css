@@ -97,14 +97,9 @@
   .VPNavBar .VPNavBarMenuLink { padding: 0 6px; }
 }
 
-/* Smooth scrolling + crisp 3-screen desktop snap on homepage */
+/* Smooth anchor scrolling (free manual wheel scroll, no forced snap) */
 html {
   scroll-behavior: smooth;
-}
-@media (min-width: 1024px) {
-  html:has(.VPHome) {
-    scroll-snap-type: y mandatory;
-  }
 }
 
 /* Homepage Editorial Hero (Screen 1 top half, optically centered vertically) */
@@ -112,8 +107,6 @@ html {
   position: relative;
   padding-top: 76px !important;
   padding-bottom: 44px !important;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
 }
 @media (min-width: 960px) {
   .VPHome .VPHero {
@@ -203,8 +196,6 @@ html {
   position: relative;
   padding: 56px 0 64px;
   scroll-margin-top: var(--vp-nav-height);
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
 }
 @media (min-width: 960px) {
   .home-screen {

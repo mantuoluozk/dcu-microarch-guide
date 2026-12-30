@@ -31,7 +31,7 @@
 | **G6** | **严禁跨代混用 MMAC builtin、写回布局与算子库** | `gfx936` 无原生 FP8、不支持 `*_lit_lts`，`aiter.gemm_a8w8_opus` 仅支持 `gfx938/946` | 先查 `gcnArchName`，再用非对称小矩阵对拍校验 |
 | **G7** | **MMAC 累加器启动新块前必须显式清零** | 硬件严格执行 `D = A × B + C`，不清零直接引入历史脏值 | 检查累加器初始化代码与参考实现误差校验 |
 | **G8** | **禁止凭单个 PMC 指标下降宣称提速** | E09 `BK=16` 使 VGPR 降 22%、LDS 等待降 29%，但独立计时反而慢 **6%** | 最终决策必须以无 profiler 态中位数计时为准 |
-| **G9** | **`gfx936` PagedAttention `page_size` 必须为 `64` 的整数倍** | SGLang 默认 `--page-size 1` 直接报错，`flash_attn_with_kvcache` 用 `page_size=16` 触发 `VMFault` | 部署必设 `--page-size 64`，自定义内核按 64 对齐分页 |
+| **G9** | **`gfx936` 与 `gfx938` PagedAttention `page_size` 均须为 `64` 的整数倍** | 双代实测 SGLang 默认 `--page-size 1` 或 `page_size=16` 均报错 / `VMFault` | 部署必设 `--page-size 64`（vLLM `--block-size 64`），自定义内核按 64 对齐分页 |
 
 ---
 

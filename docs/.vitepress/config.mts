@@ -83,9 +83,9 @@ export default defineConfig({
         text: '第二部分：Profiling 工具链',
         collapsed: false,
         items: [
-          { text: '2.1 工具链与软件栈探测', link: '/profiling/01-toolchain-overview' },
-          { text: '2.2 PMC 采集与自研解析', link: '/profiling/02-hipprof-and-parser' },
-          { text: '2.3 ISA 与仿真（待补充）', link: '/profiling/03-isa-and-sim' }
+          { text: '2.1 框架级热点与软件栈探测', link: '/profiling/01-toolchain-overview' },
+          { text: '2.2 PMC 采集与自动诊断', link: '/profiling/02-hipprof-and-parser' },
+          { text: '2.3 设备端 ISA（.s）反汇编审查', link: '/profiling/03-isa-and-sim' }
         ]
       },
       {

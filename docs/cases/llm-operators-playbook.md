@@ -69,4 +69,4 @@
 | **MMAC 指令与算子库覆盖** | 跨代 builtin 命名统一性（如 `gfx938` `new_fp8_fp8` clang 未识别但内联汇编可用）、LIT vs non-LIT 写回布局官方文档，以及补齐 `lightop.gemm_w8a8_smooth` 在 `16×12288×4096` 等 Decode 形状的覆盖 |
 | **高频短内核与 MoE 对齐融合** | `Qwen3-8B` Decode 单步触发 `288` 次 `rotary_embedding_kernel`（`1.35 ms`），以及 `Qwen3.6-35B-A3B` MoE 中 `_hcu_moe_align_stage2/3` 占 Decode 纯 GPU 时间 `22.9%`，推动默认融合路径落地 |
 | **编译器与 Triton 后端** | Triton 3.6.0 已实现零溢出与 `v_mmac` 生成，但 E10 实测 `SQ_LDS_BANK_CONFLICT` 仍高达 `1.40 conflicts/LDS inst`，大矩阵算力（`130 TFLOPS`）仅达 `rocBLAS`（`260 TFLOPS`）的一半 |
-| **Profiling 与仿真工具** | `hipprof` 各 PMC 计数器的精确单位与跨 CU 聚合口径文档、Stall 细分指标及 DCUSIM 内部仿真流程 |
+| **Profiling 观测工具** | `hipprof` 各 PMC 计数器的精确单位与跨 CU 聚合口径文档、Stall 细分指标说明 |

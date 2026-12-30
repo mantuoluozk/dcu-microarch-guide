@@ -76,7 +76,7 @@ GPU 微架构是多资源非线性耦合系统，单凭直觉或单一指标极�
 2. **Triton 后端 LDS 布局优化**：E09 / E10 中 Triton 3.6.0 已实现零溢出与 `v_mmac` 生成，但 `SQ_LDS_BANK_CONFLICT` 仍高达 `1.40 conflicts/LDS inst`，导致大矩阵算力（`130 TFLOPS`）仅达 `rocBLAS`（`260 TFLOPS`）的一半；
 3. **W8A8 形状覆盖与跨代接口统一**：补齐 `lightop.gemm_w8a8_smooth` 在 `16×12288×4096` 等 Decode MLP 形状的覆盖，并统一 `gfx938` FP8 builtin 的编译器前端识别；
 4. **高频短内核融合**：`Qwen3-8B` Decode 单步触发 `288` 次 `rotary_embedding_kernel`（共 `1.35 ms`），推动框架默认路由至融合 `rms_rotary_embedding_fuse_with_kv_store`；
-5. **微架构观测工具补齐**：开放 `hipprof` 各 PMC 计数器的精确单位/聚合文档及 DCUSIM 指令流水仿真工具。
+5. **微架构观测工具补齐**：开放 `hipprof` 各 PMC 计数器的精确单位、跨 CU 聚合口径及 Stall 细分指标文档。
 
 ---
 

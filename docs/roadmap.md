@@ -35,4 +35,3 @@
 
 - **多卡通信-计算重叠（Overlap）与融合通信**：在已完成 `TP=2/4/8` AllReduce 与 `EP=2/4/8` All-to-All 基准的基础上，进一步补充微批次双流通信-计算重叠及 `aiter.fused_allreduce_rmsnorm` 端到端收益实测。
 - **原生 FP8 端到端算子库追平**：持续追踪 `DTK 26.10+` 中 `aiter` / `lightop` 原生 FP8 GEMM 与 FP8 Attention 的预重排实现，缩小与 BW1101 硬件原生 FP8 峰值（`642.8 TFLOPS`）的差距。
-- **DCUSIM 仿真与工具链完善**：获取研发侧 DCUSIM 后补全 [2.3 仿真分析](profiling/03-isa-and-sim.md)。

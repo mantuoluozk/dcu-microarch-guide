@@ -1,4 +1,4 @@
-# 2.2 硬件 PMC 计数器采集与自研解析工具
+# 2.2 PMC 采集、解析与自动诊断工具
 
 ## 1. `hipprof` 常用采集模式
 
@@ -102,3 +102,5 @@ python3 experiments/diagnose_kernel.py --arch gfx936 \
 ```bash
 python3 experiments/parse_sglang_trace.py prof/qwen3_b16*_prefill.trace.json.gz prof/qwen3_b16*_decode.trace.json.gz
 ```
+
+[继续 2.3 · 设备端 ISA（`.s`）反汇编审查](03-isa-and-sim.md)

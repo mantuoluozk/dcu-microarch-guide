@@ -36,7 +36,7 @@ DCU 微架构学习与分析 → GPU Kernel 编程与性能建模 → 关键算�
 3. 对比现有及下一代 DCU 微架构变化，评估硬件演进对 Kernel 优化策略的影响。
 
 ### 2.2 Profiling 与 Kernel 开发能力建设目标
-1. 梳理现有 DCU Profiling 工具及硬件性能计数器（如 `hipprof` PMC、DCUSIM），建立从模型热点到微架构瓶颈的标准分析流程。
+1. 梳理现有 DCU Profiling 工具及硬件性能计数器（如 `torch.profiler`、`hipprof` PMC 与设备端 ISA），建立从模型热点到微架构瓶颈的标准分析流程。
 2. 掌握 HIP C++、Triton / TileLang 编程方法，研究 Tile 划分、数据布局、寄存器与 LDS 资源使用及计算访存流水重叠。
 3. 建立基础计算、访存及典型算子的 Benchmark 测试集与 ISA 反汇编分析能力。
 
@@ -62,7 +62,7 @@ DCU 微架构学习与分析 → GPU Kernel 编程与性能建模 → 关键算�
 ### 3.2 Profiling 与性能分析工具链
 - **框架级：** PyTorch、vLLM / SGLang 在 Prefill / Decode 阶段的热点算子采集。
 - **Kernel 级：** `hipprof`、硬件 PMC 计数器、Trace 与瓶颈分类。
-- **微架构级：** 结合 DCUSIM（以研发侧提供版本为准）与 ISA 汇编交叉分析指令流水与停顿。
+- **指令与微架构级：** 结合设备端 AMDGCN `.s` 汇编与硬件 PMC 交叉分析指令流水与停顿。
 - **工具整合：** 自动化采集、解析、对比脚本沉淀。
 
 ### 3.3 DCU 编程与编译器

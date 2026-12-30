@@ -1,18 +1,20 @@
-# 2.1 Profiling 工具链全景与软件栈探测
+# 2.1 框架级热点与软件栈探测
 
-在动手优化任何算子之前，必须先建立<strong>“从上层框架 → 底层共享库 → 硬件规格”</strong>的可观测能力。本节梳理海光 DCU 上常用的性能分析工具链，并给出环境探测脚本。
+在动手优化任何算子之前，必须先建立<strong>“从上层框架 → 底层共享库 → 硬件规格 → 汇编与计数器”</strong>的完整可观测闭环。第二部分按由宏观到微观的排查顺序组织为三节：
+- **[2.1 本节] 框架级热点与软件栈探测**：用 `torch.profiler` 定位热点算子与 GPU 忙碌率，并用探测脚本核对 DTK/HSA 动态库与硬件规格；
+- **[2.2 PMC 采集与自动诊断](02-hipprof-and-parser.md)**：用 `hipprof --pmc` 采集硬件计数器，结合仓库自研三款 CLI 工具完成自动 Diff 与红线诊断；
+- **[2.3 设备端 ISA（`.s`）反汇编审查](03-isa-and-sim.md)**：导出 AMDGCN `.s` 汇编，逐项核对 `v_mmac`、`vgpr_spill_count`、LDS 与 `s_waitcnt` 流水重叠。
 
 ---
 
 ## 1. 海光 DCU 性能分析工具矩阵
 
-| 层级 | 现有工具 | 主要用途 | 状态 |
+| 层级 | 实战工具 | 主要用途 | 对应章节 |
 |---|---|---|---|
-| **框架级** | `torch.profiler` | 抓取 PyTorch / vLLM / SGLang 算子调用栈、CPU/GPU 耗时占比与底层实际派发的 Kernel 名称 | 已实战使用 |
-| **Kernel / PMC 级** | `/opt/dtk/bin/hipprof` | 抓取 HIP API Trace 与硬件性能计数器（`--pmc`），定位 Spill、Bank Conflict、L2 Miss 与 Stall | 已实战使用 |
-| **指令 / 汇编级** | `hipcc -save-temps` / Triton `compiled.asm` | 导出设备端 AMDGCN ISA（`.s`），检查 `.vgpr_count`、`s_waitcnt` 与 `v_mmac` 生成情况 | 已实战使用 |
-| **微架构仿真级** | DCUSIM（内部仿真工具） | 指令流水与硬件资源竞争级仿真分析 | 待补充 |
-| **自研辅助工具** | `parse_hipprof_pmc.py` 等 | 自动解析 `hipprof` 导出的海量 PMC CSV，按 Kernel 聚合核心瓶颈指标 | 已实战使用 |
+| **框架级（L1）** | `torch.profiler` + `parse_sglang_trace.py` | 抓取 PyTorch / vLLM / SGLang 算子耗时占比、GPU 忙碌率与底层实际派发 Kernel | [本节第 4 节](#_4-框架级热点抓取-torch-profiler-最小用法) · [4.1](../llm-opt/01-framework-profiling.md) |
+| **Kernel / PMC 级（L2–L3）** | `/opt/dtk/bin/hipprof`（`--pmc` / `--hip-trace`） | 抓取 HIP API 时间线与硬件性能计数器，定位 Spill、Bank Conflict、L2 Miss 与 Stall | [2.2 PMC 采集与自动诊断](02-hipprof-and-parser.md) |
+| **指令 / 汇编级（Gate 2）** | `hipcc -save-temps` / Triton `compiled.asm` | 导出设备端 AMDGCN ISA（`.s`），静态核对 `.vgpr_count`、`s_waitcnt` 与 `v_mmac` | [2.3 设备端 ISA 反汇编审查](03-isa-and-sim.md) |
+| **自研自动诊断 CLI** | `parse_hipprof_pmc.py` / `diff_hipprof_pmc.py` / `diagnose_kernel.py` | 自动聚合 PMC CSV、对比优化前后差异并按 `dcu-arch-profile.yaml` 触发 G1–G9 告警 | [2.2](02-hipprof-and-parser.md) · [Agent 约束卡](../05-modeling/auto-analysis.md) |
 
 ---
 

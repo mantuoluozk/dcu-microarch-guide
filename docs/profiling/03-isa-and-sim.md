@@ -1,4 +1,4 @@
-# 2.3 ISA 反汇编分析与仿真工具（DCUSIM 待补充）
+# 2.3 设备端 ISA（`.s`）反汇编静态审查
 
 阅读设备端 AMDGCN `.s` 汇编是连接高层 HIP/Triton 代码与硬件执行机制的直接手段，也是 [Agent 自动优化闭环](../05-modeling/auto-analysis.md) 中 **Gate 2（静态 ISA 审查）** 的核心输入。
 
@@ -78,9 +78,16 @@ s_waitcnt            vmcnt(1)                  ; 允许最新 1 批显存请求�
 
 ---
 
-## 3. 微架构仿真工具：DCUSIM（待补充）
+## 3. 常见 `.s` 静态异常速查表（发现即修）
 
-> 待获取到研发侧提供的 DCUSIM 工具版本后，在此补充：
-> - 仿真环境配置与 Trace 输入准备
-> - 指令发射流水线、Scoreboard 停顿与资源冲突的微架构级可视化分析方法
-> - 实测 `hipprof` PMC 与 DCUSIM 仿真结果的交叉验证案例
+| `.s` 观测异常 | 对应根因 | 优先修正动作 |
+|---|---|---|
+| `.vgpr_spill_count > 0` 或出现 `scratch_load/store` | 寄存器溢出至 HBM Scratch（G1，性能可暴跌 `22.9×`） | 减小单 wave 累加器分块、降低展开度，移除过严的 `__launch_bounds__`（G2） |
+| `.group_segment_fixed_size` 略超 `32768 B` | 双缓冲/Padding 越过 32 KiB 台阶，单 CU 驻留 `2 → 1` 块（G4） | 用零额外空间的 XOR Swizzle 替换 Padding，或微调 `BK` |
+| Compute-bound GEMM 无 `v_mmac_*` | 回退至 VALU 向量路径 | 核对目标架构支持（如 `gfx936` 无原生 FP8）、矩阵对齐与 Triton `tl.dot` 精度 |
+| 访存算子只有 `global_load_dword` 无 `dwordx4` | 未触发 128-bit 向量化合并加载 | 对齐首地址至 16 B 并改用 `float4` / 连续向量访存 |
+| 行规约出现 8+ 次 `s_barrier` 且无 `permute/dpp` | 纯 LDS 树状规约同步过重 | 改用 Wave64 `__shfl_down` + 仅 1 次 LDS 汇总 |
+
+掌握了框架热点（2.1）、硬件 PMC（2.2）与设备端 `.s` 静态审查（2.3）三层观测手段后，接下来进入第三部分，在 BW100 与 BW1101 实机上逐项验证 E01–E10。
+
+[继续 · 第三部分：双代底层与算子实战](../labs/)

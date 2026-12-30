@@ -87,10 +87,12 @@
   padding: 0;
 }
 
-/* Upcoming / TODO chapters: muted gray to contrast cleanly with completed chapters */
-.VPSidebarItem.is-link > .item > a.link[href*="03-isa-and-sim"] .text {
-  color: var(--vp-c-text-3) !important;
-  opacity: 0.65;
+/* Generous hero illustration size on desktop */
+@media (min-width: 960px) {
+  .VPHero .image-src {
+    max-width: 380px !important;
+    max-height: 360px !important;
+  }
 }
 
 /* Keep the complete navigation and the search button on tablet widths. */

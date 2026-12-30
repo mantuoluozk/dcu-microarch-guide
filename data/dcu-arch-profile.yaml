@@ -3,7 +3,7 @@
 # 原则：仅收录已通过实机探针或公开复测验证的数值；未实测字段显式标为 pending
 
 schema_version: "1.0"
-updated_at: "2026-12-25"
+updated_at: "2026-12-30"
 unit_conventions:
   capacity: "binary (KiB = 1024 B, MiB = 1024 KiB)"
   bandwidth_and_compute: "decimal (GB/s = 1e9 B/s, TFLOPS = 1e12 FLOPs/s)"
@@ -131,13 +131,75 @@ architectures:
         aiter_ipc_1stage_ar_prefill_us: 868.3   # ~32 MiB; slower than RCCL (772.3 us)
 
   gfx938:
-    product_name: "BW1100"
-    isa_target: "gfx938"
+    product_name: "BW1101 (BW1100 Series)"
+    isa_target: "gfx938:sramecc+:xnack-"
     verified_env:
       dtk: ["26.04.1"]
-      compiler: "DCC 25.10.0"
-      source: "external hcu-isa-bench (2026-12-07, commit 91428ee)"
-    residency_and_memory: "pending full BW1100 baseline run"
+      compiler: "DCC 25.10.0-0 (clang 17.0.0)"
+      driver: "6.4.0-V1.7.4"
+      frameworks: "PyTorch 2.11.0 (hip 6.3.26113) / Triton 3.6.0 / SGLang 0.5.18 / flash_attn 2.8.3 / lightop 0.6.0 / aiter"
+      external_ref: "hcu-isa-bench (2026-12-07, commit 91428ee)"
+
+    compute_units:
+      cu_count: 64
+      warp_size: 64
+      simds_per_cu: 4
+      sclk_max_mhz: 1350
+
+    residency_and_registers:
+      nominal_max_waves_per_cu: 40
+      measured_max_waves_per_cu: 32          # HIP occupancy API 实测仍封顶 32 wave/CU (8 blk/CU @ 256 thr)
+      max_threads_per_block: 1024
+
+    memory_hierarchy:
+      lds_per_cu_kib: 64
+      lds_banks: 32
+      l1_vector_data_kib_per_cu: 32          # E06 拐点 32->48 KiB (148.5->273.4 tick/hop)
+      l1_scalar_data_kib_per_cu: 16          # E06 拐点 16->24 KiB (57.6->212.1 tick/hop)
+      l1_instruction_kib_per_cu: 32
+      l2_shared_mib: 8                       # E06 8->16 MiB (403.3->519.9 tick/hop)
+      hbm_capacity_gib: 96                   # 实测 95.98 GiB (+50% vs BW100)
+      measured_copy_bw_float4_gb_s: 1798.00  # E01 (+31.5% vs BW100 1367.01 GB/s)
+      measured_copy_bw_stride32_gb_s: 55.91
+
+    execution_and_peaks:
+      valu_fp32_peak_tflops: 21.00           # E07
+      valu_fp_int_pipeline_overlap: "serial"
+      mmac_fp16_16x16x16_peak_tflops: 327.80 # E07 (dep latency 11.40 cycles/inst)
+      mmac_int8_16x16x32_peak_tops: 643.05
+      mmac_fp8_16x16x32_peak_tflops: 642.81  # 原生 v_mmac_f32_16x16x32_fp8_fp8 内联汇编实测
+
+    roofline_empirical:
+      copy_bw_tb_s: 1.798
+      valu_fp32_ridge_flops_per_byte: 11.7
+      mmac_fp16_ridge_flops_per_byte: 182.3
+      mmac_fp8_ridge_flops_per_byte: 357.5
+
+    dispatch_and_scheduling_penalties:
+      wave_quantization_grid_65_vs_64_at_1024thr: "1.89x slower (0.436 -> 0.824 ms)"
+      e04_low_occ_4wave_8chain_ms: 0.0928    # 较 BW100 (0.2278 ms) 快 2.45x
+
+    inference_verified_anchors_dtk26041:
+      paged_kv_page_size_multiple: 64        # 实测 page_size=16 仍报 RuntimeError，G9 红线跨代适用
+      rocblas_prefill_4096_fp16_tflops: 308.80 # +18.7% vs BW100
+      rocblas_decode_16x12288x4096_bw_gb_s: 1490.4 # +21.4% vs BW100
+      triton_prefill_4096_best_tflops: 143.63 # 128x128x32 (s=1) 反超 128x256x64 (s=2) 126.83 TF
+      w8a8_int8_lightop_smooth_4096_tops: 476.40 # 1.67x vs BF16 (284.8 TF); Decode B=64 104.9 TOPS
+      aiter_gemm_a8w8_opus_fp8_note: "accepts float8_e4m3fn, but un-preshuffled call yields 49.0 TFLOPS (library gap vs 642.8 TF HW peak)"
+      moe_grouped_bf16_masked_2048tok_tflops: 200.5 # 0.5134 ms, 3.76x vs naive (+24.7% vs BW100)
+      attention_fa2_prefill_s4096_tflops: 183.77 # 1.97x vs BW100; S=8192 196.82 TFLOPS (1.72x)
+      attention_paged_decode_splitkv_b1_s8192_speedup: "7.39x (split=1 60.8 -> split=16 449.8 GB/s on flash_attn 2.8.3)"
+      rccl_allreduce_bf16_hsw_node:
+        topology: "8x BW1101 HSW Full-Mesh (Hops=1)"
+        decode_latency_floor_us_8k_to_128k:
+          tp2: 53.3
+          tp4: 54.4
+          tp8: 76.4
+        prefill_64mib_bus_bw_gb_s:
+          tp2: 111.28
+          tp4: 115.67
+          tp8: 116.11                        # 2.45x vs BW100 PCIe (47.49 GB/s)
+
     mmac_verified_deltas_vs_gfx936:
       lit_lts_support: true
       lit_lts_output_col_layout: "4*group + j (contiguous, transposed vs non-LIT)"
@@ -146,6 +208,7 @@ architectures:
       native_fp8_mmac:
         supported: true
         isa: "v_mmac_f32_16x16x32_fp8_fp8"
+        measured_peak_bw1101_tflops: 642.81
         compiler_note: "clang may reject __builtin_hcu_mmac_f32_16x16x32_fp8_fp8; inline asm passes verification"
       int8_vs_int4_observation:
         int8_tops: 604.15

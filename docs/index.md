@@ -41,10 +41,6 @@ features:
   <a href="#bw100-gfx936-实测锚点一览" title="第 3 屏 · 双代实测与切入"></a>
 </nav>
 
-<div class="screen-cue" style="margin-top: 0; margin-bottom: 2.25rem;">
-  <a href="#screen-arch">↓ 向下浏览：海光 DCU 微架构全景图</a>
-</div>
-
 <section class="home-screen" id="screen-arch">
   <div class="home-section-head">
     <span class="home-eyebrow">02 · Architecture</span>
@@ -55,9 +51,6 @@ features:
 
 ![海光 DCU 片上微架构与存储互联全景（BW100 gfx936 与 BW1101 gfx938）](/dcu-microarch-overview.svg)
 
-  </div>
-  <div class="screen-cue">
-    <a href="#bw100-gfx936-实测锚点一览">↓ 下一屏：BW100 &amp; BW1101 双代实测数据</a>
   </div>
 </section>
 

@@ -97,22 +97,23 @@
   .VPNavBar .VPNavBarMenuLink { padding: 0 6px; }
 }
 
-/* Smooth scrolling + gentle desktop proximity snap on homepage */
+/* Smooth scrolling + crisp 3-screen desktop snap on homepage */
 html {
   scroll-behavior: smooth;
 }
 @media (min-width: 1024px) {
   html:has(.VPHome) {
-    scroll-snap-type: y proximity;
+    scroll-snap-type: y mandatory;
   }
 }
 
 /* Homepage Editorial Hero (Screen 1 top half, spacious & centered) */
 .VPHome .VPHero {
   position: relative;
-  padding-top: 84px !important;
-  padding-bottom: 52px !important;
+  padding-top: 76px !important;
+  padding-bottom: 44px !important;
   scroll-snap-align: start;
+  scroll-snap-stop: always;
 }
 .VPHome .VPHero::before {
   content: "";
@@ -165,9 +166,15 @@ html {
   gap: 12px;
 }
 
-/* Feature cards polish + generous Screen 1 bottom breathing room */
+/* Feature cards polish + Screen 1 fills viewport cleanly without peeking Screen 2 */
 .VPHome .VPFeatures {
-  padding-bottom: 56px !important;
+  padding-bottom: 96px !important;
+}
+@media (min-width: 960px) {
+  .VPHome .VPFeatures {
+    min-height: calc(100vh - var(--vp-nav-height) - 360px);
+    padding-bottom: 72px !important;
+  }
 }
 .VPHome .VPFeatures .VPFeature {
   border-radius: 14px;
@@ -188,10 +195,10 @@ html {
 }
 .home-screen {
   position: relative;
-  padding: 72px 0 80px;
-  border-top: 1px solid var(--vp-c-divider);
+  padding: 56px 0 64px;
   scroll-margin-top: var(--vp-nav-height);
   scroll-snap-align: start;
+  scroll-snap-stop: always;
 }
 @media (min-width: 960px) {
   .home-screen {
@@ -199,12 +206,12 @@ html {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 80px 0 88px;
+    padding: 36px 0 44px;
   }
 }
 .home-section-head {
   text-align: center;
-  margin-bottom: 2.25rem;
+  margin-bottom: 1.5rem;
 }
 .home-eyebrow {
   display: inline-block;
@@ -303,7 +310,7 @@ html {
   margin: 2rem 0 0;
 }
 
-/* Full-width architecture stage */
+/* Full-width architecture stage: fits 100% inside Screen 2 without vertical clipping */
 .arch-stage {
   border-radius: 18px;
   padding: 12px;
@@ -311,10 +318,18 @@ html {
   border: 1px solid var(--vp-c-divider);
   box-shadow: 0 14px 36px -18px rgba(15, 23, 42, 0.16);
 }
+.arch-stage p {
+  margin: 0 !important;
+  display: flex;
+  justify-content: center;
+}
 .arch-stage img {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
+  max-height: calc(100vh - var(--vp-nav-height) - 210px);
   height: auto;
+  margin: 0 auto;
   border-radius: 12px;
 }
 

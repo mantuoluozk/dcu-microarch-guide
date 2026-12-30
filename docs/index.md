@@ -35,6 +35,10 @@ features:
     linkText: 查看案例与方法论
 ---
 
+## 海光 DCU 微架构全景图
+
+![海光 DCU 片上微架构与存储互联全景（BW100 gfx936 与 BW1101 gfx938）](/dcu-microarch-overview.svg)
+
 ## BW100（`gfx936`）& BW1101（`gfx938`）双代实测一览 {#bw100-gfx936-实测锚点一览}
 
 <div class="kpi-grid">
@@ -78,10 +82,6 @@ features:
 | **8 卡多卡互联** | PCIe `TP=8` `AllReduce 47.49 GB/s` | **HSW 全互联 `TP=8` `116.11 GB/s`（`2.45×`）** · `EP=8` `All-to-All 84.81 GB/s` | `64 MiB` BF16 · [4.1](llm-opt/01-framework-profiling.md) · [BW1101 档案](baselines/bw1100-gfx938.md) |
 
 :::
-
-## 海光 DCU 微架构全景图
-
-![海光 DCU 片上微架构与存储互联全景（BW100 gfx936 与 BW1101 gfx938）](/dcu-microarch-overview.svg)
 
 ## 按角色快速切入
 

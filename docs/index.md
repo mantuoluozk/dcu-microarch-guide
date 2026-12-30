@@ -82,10 +82,10 @@ features:
 
 :::
 
-## 推荐阅读顺序
+## 按角色快速切入
 
-- **先看全局架构与方法论：** 直接阅读 [海光 DCU 大模型推理性能优化方法论总纲](00-plan/methodology.md)（四层流水线气泡消除漏斗 + 四条工程支柱）。
-- **第一次接触 DCU 微架构：** 先跑 [1.1 的线程分组对照](01-overview/software-stack.md#add-blocks)，带着自己的结果读完 [1.2](02-compute/cu-and-simt.md) 到 [1.4](04-scheduling/occupancy-and-roofline.md#add-limits)，再试试 [1.5 矩阵乘加](02-compute/mmac.md) 和 [1.6 白板复述](01-overview/whiteboard-review.md)。
-- **已有算子开发经验、想直接查数据或跨代对照：** 先看 [BW100 基线档案](baselines/bw100-gfx936.md)、[BW1101 跨代基线档案](baselines/bw1100-gfx938.md) 与 [Profiling 工具链](profiling/01-toolchain-overview.md)，再按问题到 [实验索引](labs/index.md) 对照 PMC 与 ISA 证据。
-- **需要直接指导 AI Agent 编写/调优 DCU 算子：** 直接取用 [面向 Agent 的微架构约束卡与诊断决策树](05-modeling/auto-analysis.md)（含可机读的 `dcu-arch-profile.yaml` 与 9 条硬红线 G1–G9）。
-- **关注专题目标与跨代规划：** 参见 [专题实施方案](00-plan/research-plan.md) 与 [研究路线图](roadmap.md)。
+| 你的目标 | 推荐路径 |
+|---|---|
+| **系统入门 DCU 微架构** | [优化方法论总纲](00-plan/methodology.md) → [1.1–1.6 双算子原理篇](01-overview/software-stack.md) |
+| **算子调优 / 跨代查数** | [BW100](baselines/bw100-gfx936.md) & [BW1101 基线](baselines/bw1100-gfx938.md) → [Profiling 工具链](profiling/01-toolchain-overview.md) → [E01–E10 实验](labs/index.md) |
+| **接入 AI Coding Agent** | [Agent 微架构约束卡（YAML + G1–G9）](05-modeling/auto-analysis.md) · [研究路线图](roadmap.md) |

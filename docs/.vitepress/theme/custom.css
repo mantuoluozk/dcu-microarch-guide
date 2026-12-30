@@ -87,14 +87,6 @@
   padding: 0;
 }
 
-/* Generous hero illustration size on desktop */
-@media (min-width: 960px) {
-  .VPHero .image-src {
-    max-width: 380px !important;
-    max-height: 360px !important;
-  }
-}
-
 /* Keep the complete navigation and the search button on tablet widths. */
 @media (min-width: 768px) and (max-width: 1119px) {
   .VPNavBar .VPNavBarSearch { padding-left: 12px; }

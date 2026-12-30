@@ -5,9 +5,6 @@ hero:
   name: 海光 DCU 微架构指南
   text: 从底层执行机制到实机算子调优
   tagline: 以 Fused Add + RMSNorm 与 Tiled FP16 GEMM 两个大模型推理核心算子为主线，结合 BW100（gfx936）与 BW1101（gfx938）双代实测拆解 DCU 微架构，并沉淀面向人工与 AI Agent 的算子优化约束卡。
-  image:
-    src: /hero-dcu.svg
-    alt: DCU 微架构与 Roofline 示意图
   actions:
     - theme: brand
       text: 阅读方法论

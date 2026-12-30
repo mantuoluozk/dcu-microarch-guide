@@ -82,6 +82,10 @@ features:
 
 :::
 
+## 海光 DCU 微架构全景图
+
+![海光 DCU 片上微架构与存储互联全景（BW100 gfx936 与 BW1101 gfx938）](/dcu-microarch-overview.svg)
+
 ## 按角色快速切入
 
 | 你的目标 | 推荐路径 |

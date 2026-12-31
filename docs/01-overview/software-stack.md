@@ -41,16 +41,7 @@ import MicroarchDiagram from "../.vitepress/theme/MicroarchDiagram.vue"
 
 在 PyTorch、vLLM 或 SGLang 中写下 `out = x + y` 或 `torch.matmul` 后，指令会依次穿过软件栈到达硬件执行单元：
 
-```text
-PyTorch / vLLM / SGLang（out = x + y、RMSNorm、torch.matmul）
-  ↓  分派至算子库（rocBLAS / lightop）或编译器（Triton：TTIR → TTGIR → LLVM IR）
-设备端 ISA 机器指令（hipcc -save-temps 可导出可读的 .s 汇编文件）
-  ↓  HIP / DTK / HSA 运行时打包启动参数为 AQL 包，写入硬件队列并触发 doorbell
-命令处理器（Command Processor, CP）与派发器接收任务，将 Block 分派至各 CU
-  ├─ 64 个 CU：Wave64 调度、SALU/VALU/SFU/MMAC 执行、SGPR/VGPR、64 KiB LDS、L1 缓存
-  ├─ 片上互连与全卡共享 L2 缓存（BW100 为 8 MiB）
-  └─ 显存控制器与片外 HBM 高带宽显存（BW100 为 64 GiB）
-```
+<MicroarchDiagram kind="stack" />
 
 下面把视角聚焦到任务派发环节：命令处理器拿到一个 Grid 后，如何把成千上万个线程分给 64 个 CU？
 

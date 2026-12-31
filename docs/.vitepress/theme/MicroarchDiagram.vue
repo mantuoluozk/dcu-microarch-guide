@@ -12,6 +12,7 @@ defineProps<{
     | 'latency'
     | 'mmac'
     | 'funnel'
+    | 'stack'
 }>()
 </script>
 
@@ -321,6 +322,53 @@ defineProps<{
       </div>
     </div>
     <figcaption>四层流水线气泡消除漏斗（L0 → L3）：按时间尺度从宏观到微观逐层下钻，严禁跳过上层大气泡直奔底层调汇编。</figcaption>
+  </figure>
+
+  <figure v-else-if="kind === 'stack'" class="microarch-figure">
+    <div class="stack-flow" role="list" aria-label="从模型代码到 DCU 硬件的执行链路">
+      <div class="stack-layer s-app" role="listitem">
+        <div class="stack-tag">软件框架层</div>
+        <div class="stack-body">
+          <strong>PyTorch / vLLM / SGLang</strong>
+          <span>模型前向调用：<code>out = x + y</code>、<code>RMSNorm</code>、<code>torch.matmul</code></span>
+        </div>
+      </div>
+      <div class="stack-arrow">↓ 分派至算子库（rocBLAS / lightop）或编译器（Triton：TTIR → TTGIR → LLVM IR）</div>
+
+      <div class="stack-layer s-isa" role="listitem">
+        <div class="stack-tag">设备端指令</div>
+        <div class="stack-body">
+          <strong>AMDGCN ISA 机器指令</strong>
+          <span>可通过 <code>hipcc -save-temps</code> 或 Triton <code>compiled.asm</code> 导出可读 <code>.s</code> 汇编</span>
+        </div>
+      </div>
+      <div class="stack-arrow">↓ HIP / DTK / HSA 运行时打包启动参数为 AQL 包，写入硬件队列并触发 Doorbell</div>
+
+      <div class="stack-layer s-cp" role="listitem">
+        <div class="stack-tag">硬件派发层</div>
+        <div class="stack-body">
+          <strong>命令处理器（Command Processor, CP）与派发器</strong>
+          <span>解析 AQL 启动包，将 Grid 切分为 Block 分派至各计算单元</span>
+        </div>
+      </div>
+      <div class="stack-arrow">↓ 片上执行与分级存储协同</div>
+
+      <div class="stack-hw-grid" role="listitem">
+        <div class="stack-hw-card hw-cu">
+          <strong>64 个 CU 计算单元</strong>
+          <p>Wave64 调度 · SALU / VALU / SFU / MMAC · SGPR / VGPR · 64 KiB LDS · L1 缓存</p>
+        </div>
+        <div class="stack-hw-card hw-l2">
+          <strong>片上互联与共享 L2</strong>
+          <p>全卡 64 CU 共享 <code>8 MiB</code> 二级缓存，衔接各 CU 与片外显存</p>
+        </div>
+        <div class="stack-hw-card hw-hbm">
+          <strong>显存控制器与 HBM</strong>
+          <p>片外高带宽显存（BW100 <code>64 GiB</code> / BW1101 <code>96 GiB</code>）</p>
+        </div>
+      </div>
+    </div>
+    <figcaption>一行高层模型代码穿过软件栈、运行时队列与片上硬件执行单元的完整链路。</figcaption>
   </figure>
 
   <figure v-else class="microarch-figure">
@@ -909,8 +957,96 @@ figcaption {
   padding: .08rem .5rem;
 }
 
+/* Software-to-Hardware Stack Flow (1.1) */
+.stack-flow {
+  display: flex;
+  flex-direction: column;
+  gap: .32rem;
+  padding: .9rem .85rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: .75rem;
+  background: var(--vp-c-bg-soft);
+}
+.stack-layer {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: .75rem;
+  padding: .62rem .85rem;
+  border-radius: .55rem;
+  border: 1px solid var(--vp-c-divider);
+  border-left-width: 4px;
+  background: var(--vp-c-bg);
+}
+.stack-layer.s-app { border-left-color: #6366f1; }
+.stack-layer.s-isa { border-left-color: #0ea5e9; }
+.stack-layer.s-cp  { border-left-color: #0d9488; }
+.stack-tag {
+  font-size: .73rem;
+  font-weight: 700;
+  text-align: center;
+  padding: .22rem .45rem;
+  border-radius: 6px;
+  background: var(--vp-c-default-soft);
+  color: var(--vp-c-text-2);
+}
+.s-app .stack-tag { background: rgba(99, 102, 241, 0.12); color: #4f46e5; }
+.s-isa .stack-tag { background: rgba(14, 165, 233, 0.12); color: #0284c7; }
+.s-cp  .stack-tag { background: rgba(13, 148, 136, 0.12); color: #0f766e; }
+:global(.dark) .s-app .stack-tag { color: #a5b4fc; }
+:global(.dark) .s-isa .stack-tag { color: #7dd3fc; }
+:global(.dark) .s-cp  .stack-tag { color: #5eead4; }
+.stack-body {
+  display: flex;
+  flex-direction: column;
+  gap: .18rem;
+  font-size: .82rem;
+  line-height: 1.45;
+}
+.stack-body strong {
+  font-size: .88rem;
+  color: var(--vp-c-text-1);
+}
+.stack-body span {
+  color: var(--vp-c-text-2);
+}
+.stack-arrow {
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  text-align: center;
+  padding: .1rem .4rem;
+}
+.stack-hw-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .55rem;
+}
+.stack-hw-card {
+  padding: .62rem .75rem;
+  border-radius: .55rem;
+  border: 1px solid var(--vp-c-divider);
+  border-top-width: 3px;
+  background: var(--vp-c-bg);
+  font-size: .78rem;
+  line-height: 1.48;
+}
+.stack-hw-card strong {
+  display: block;
+  font-size: .84rem;
+  margin-bottom: .25rem;
+  color: var(--vp-c-text-1);
+}
+.stack-hw-card p {
+  margin: 0;
+  color: var(--vp-c-text-2);
+}
+.stack-hw-card.hw-cu  { border-top-color: #2563eb; }
+.stack-hw-card.hw-l2  { border-top-color: #d97706; }
+.stack-hw-card.hw-hbm { border-top-color: #0d9488; }
+
 @media (max-width: 767px) {
-  .chip-cu-row, .cu-mem-split {
+  .chip-cu-row, .cu-mem-split, .stack-hw-grid, .stack-layer {
     grid-template-columns: minmax(0, 1fr);
   }
   .cu-simd-grid {
